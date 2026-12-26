@@ -86,7 +86,7 @@ export interface DecisionSnapshot {
 export interface GameStageProps {
   onDecisionUpdate: (snapshot: DecisionSnapshot) => void;
   autostart?: boolean;
-  portraitSizePx?: 60 | 80;
+  portraitSizePx?: number;
 }
 
 export type GameId = 'zookeeper';

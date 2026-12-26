@@ -2,6 +2,22 @@ export const RAW_HEAD_START_MS = 0;
 export const FAIR_FIGHT_HEAD_START_MS = 1500;
 export const RACE_HEAD_START_MS = 1900;
 
+export const ALL_SECTORS = [
+  'A1', 'A2', 'A3', 'A4',
+  'B1', 'B2', 'B3', 'B4',
+  'C1', 'C2', 'C3', 'C4',
+  'D1', 'D2', 'D3', 'D4',
+];
+
+function shuffleArray(arr) {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
 export function resolvePlayViewportTier(vw, vh) {
   const safeVw = Math.max(320, Number(vw) || 1440);
   const safeVh = Math.max(360, Number(vh) || 900);
@@ -26,51 +42,29 @@ export function resolvePlayViewportLayout(vw, vh) {
     return {
       tier,
       maxWidthPx: Math.round(safeVw),
-      portraitSizePx: 60,
+      portraitSizePx: 56,
     };
   }
 
   if (tier === 'xl') {
-    const hAvail = Math.max(380, safeVh - 350);
-    const maxCanvasW = hAvail * 1.6;
-    const maxStageW = maxCanvasW + 48;
-    const stageFrac = 2.1 / 3.1;
-    const gridChromeW = 48 + 24;
-    const heightBoundedMaxW = Math.floor(maxStageW / stageFrac + gridChromeW);
-    const widthBoundedMaxW = Math.round(Math.min(safeVw * 0.927, 2240));
-    const maxWidthPx = Math.max(1200, Math.min(widthBoundedMaxW, heightBoundedMaxW));
+    const maxWidthPx = Math.round(Math.min(safeVw * 0.94, 1680));
     return {
       tier,
       maxWidthPx,
-      portraitSizePx: 80,
+      portraitSizePx: 72,
     };
   }
 
   if (tier === 'lg') {
-    const hAvail = Math.max(380, safeVh - 315);
-    const maxCanvasW = hAvail * 1.6;
-    const maxStageW = maxCanvasW + 44;
-    const stageFrac = 1.82 / 2.82;
-    const gridChromeW = 48 + 22;
-    const heightBoundedMaxW = Math.floor(maxStageW / stageFrac + gridChromeW);
-    const widthBoundedMaxW = Math.round(Math.min(safeVw * 0.9667, 1740));
-    const maxWidthPx = Math.max(960, Math.min(widthBoundedMaxW, heightBoundedMaxW));
+    const maxWidthPx = Math.round(Math.min(safeVw * 0.94, 1420));
     return {
       tier,
       maxWidthPx,
-      portraitSizePx: 60,
+      portraitSizePx: 64,
     };
   }
 
-  const hAvail = Math.max(380, safeVh - 286);
-  const maxCanvasW = hAvail * 1.6;
-  const maxStageW = maxCanvasW + 40;
-  const isCompactSplit = safeVw <= 1080;
-  const stageFrac = isCompactSplit ? 1.35 / 2.35 : 1.65 / 2.65;
-  const gridChromeW = 48 + (isCompactSplit ? 16 : 20);
-  const heightBoundedMaxW = Math.floor(maxStageW / stageFrac + gridChromeW);
-  const widthBoundedMaxW = Math.round(Math.min(safeVw * 0.96, 1340));
-  const maxWidthPx = Math.max(640, Math.min(widthBoundedMaxW, heightBoundedMaxW));
+  const maxWidthPx = Math.round(Math.min(safeVw * 0.95, 1200));
   return {
     tier,
     maxWidthPx,
@@ -111,18 +105,17 @@ export function formatOutcomeBannerText(state) {
   }
   if (state.winner === 'player') {
     const secs = Math.max(0.1, (Number(state.playerTimeMs) || 100) / 1000).toFixed(1);
-    return `You won · Sector ${state.actualSector} in ${secs}s`;
+    return `Vous avez gagné · Secteur ${state.actualSector} en ${secs}s`;
   }
-  const sector = state.systemPredictedSector || state.actualSector;
-  const ms = Math.max(1, Math.round(Number(state.systemLatencyMs) || 0));
-  return `System won · Sector ${sector} in ${ms}ms`;
+  const secs = Math.max(0.1, (Number(state.systemElapsedMs) || 100) / 1000).toFixed(1);
+  return `Le Système a gagné · Secteur ${state.actualSector} en ${secs}s`;
 }
 
 export function formatOutcomeTitle(state) {
   if (!state || !state.winner) {
     return '';
   }
-  return state.winner === 'player' ? 'You won!' : 'System won!';
+  return state.winner === 'player' ? 'Vous avez gagné !' : 'Le Système a gagné !';
 }
 
 export function formatOutcomeDetail(state) {
@@ -131,14 +124,15 @@ export function formatOutcomeDetail(state) {
   }
   if (state.winner === 'player') {
     const secs = (Math.max(0, Number(state.playerTimeMs) || 0) / 1000).toFixed(2);
-    return `Found in Sector ${state.actualSector} · ${secs}s`;
+    return `Trouvé dans le secteur ${state.actualSector} · ${secs}s`;
   }
-  const ms = state.systemLatencyMs ?? state.systemElapsedMs ?? 0;
-  return `Found in Sector ${state.actualSector} · ${ms} ms`;
+  const secs = (Math.max(0, Number(state.systemElapsedMs) || 0) / 1000).toFixed(2);
+  return `Trouvé dans le secteur ${state.actualSector} · ${secs}s`;
 }
 
 export function createInitialRaceState(actualSector, options = {}) {
   const autostart = Boolean(options.autostart);
+  const now = typeof performance !== 'undefined' ? performance.now() : 0;
   return {
     phase: autostart ? 'playing' : 'title',
     actualSector,
@@ -147,17 +141,16 @@ export function createInitialRaceState(actualSector, options = {}) {
     systemScore: 0,
     playerTimeMs: null,
     systemElapsedMs: null,
-    systemLatencyMs: null,
-    systemPredictedSector: null,
-    systemConfidence: null,
-    systemSource: null,
-    systemMissed: false,
+    systemSearchQueue: shuffleArray(ALL_SECTORS),
+    systemSearchIndex: 0,
+    systemNextSearchTime: now + 1200,
     missedSectors: [],
     lastMissSector: null,
   };
 }
 
 export function startRaceRound(prevState, nextActualSector) {
+  const now = typeof performance !== 'undefined' ? performance.now() : 0;
   return {
     ...prevState,
     phase: 'playing',
@@ -165,31 +158,23 @@ export function startRaceRound(prevState, nextActualSector) {
     winner: null,
     playerTimeMs: null,
     systemElapsedMs: null,
-    systemLatencyMs: null,
-    systemPredictedSector: null,
-    systemConfidence: null,
-    systemSource: null,
-    systemMissed: false,
+    systemSearchQueue: shuffleArray(ALL_SECTORS),
+    systemSearchIndex: 0,
+    systemNextSearchTime: now + 1200,
     missedSectors: [],
     lastMissSector: null,
   };
 }
 
-/**
- * Resolves a human click on a grid sector (`A1..D4`).
- * - Only acts while `state.phase === 'playing'`.
- * - If `guessedSector === state.actualSector`, the human immediately wins the race!
- * - If `guessedSector !== state.actualSector`, records a non-terminal miss on the grid
- *   so the player can keep searching.
- */
-export function applyHumanSectorClick(state, guessedSector, elapsedMs) {
+export function applyHumanSectorClick(state, guessedSector, elapsedMs, liveSector) {
   if (!state || state.phase !== 'playing' || state.winner !== null) {
     return { state, event: 'ignored' };
   }
 
   const cleanElapsedMs = Math.max(10, Math.round(Number(elapsedMs) || 0));
+  const isMatch = guessedSector === state.actualSector || (liveSector && guessedSector === liveSector);
 
-  if (guessedSector === state.actualSector) {
+  if (isMatch) {
     return {
       event: 'player_win',
       state: {
@@ -199,6 +184,7 @@ export function applyHumanSectorClick(state, guessedSector, elapsedMs) {
         playerScore: state.playerScore + 1,
         playerTimeMs: cleanElapsedMs,
         lastMissSector: null,
+        actualSector: liveSector || state.actualSector,
       },
     };
   }
@@ -216,71 +202,47 @@ export function applyHumanSectorClick(state, guessedSector, elapsedMs) {
   };
 }
 
-/**
- * Resolves an incoming live `/api/decide` response against the active race state:
- * - If `state.phase === 'playing'`, `state.winner === null`, AND `predictedSector === state.actualSector`,
- *   System immediately wins the round!
- * - If `predictedSector !== state.actualSector`, records `systemMissed: true` while leaving
- *   `phase: 'playing'` open so the human can still click `actualSector` and win!
- * - If the player already won before the live API response arrived, attaches System's telemetry
- *   for the summary readout without changing `winner: 'player'`.
- */
-export function applyDecisionResponse(state, response, elapsedMs) {
-  if (!state || !response || typeof response !== 'object') {
+export function stepSystemSearch(
+  state,
+  now,
+  liveSector,
+  difficulty = 'medium',
+  paceMultiplier = 1,
+) {
+  if (!state || state.phase !== 'playing' || state.winner !== null) {
     return { state, event: 'ignored' };
   }
-  if (response?.telemetry?.source !== 'live') {
+  if (now < (state.systemNextSearchTime || 0)) {
     return { state, event: 'ignored' };
   }
 
-  const latencyMs = Math.max(1, Math.round(Number(response?.telemetry?.latency_ms) || 0));
-  const cleanElapsedMs = Math.max(10, Math.round(Number(elapsedMs) || latencyMs));
+  // Pace intervals per difficulty (speed of system inspecting sectors):
+  // hard: ~550ms - 800ms
+  // medium: ~700ms - 950ms
+  // easy: ~950ms - 1300ms
+  const paceBase = difficulty === 'hard' ? 550 : difficulty === 'easy' ? 950 : 700;
+  const paceJitter = difficulty === 'hard' ? 250 : difficulty === 'easy' ? 350 : 250;
+  const safeMult = Math.max(0.55, Math.min(1.6, Number(paceMultiplier) || 1));
+  const nextSearchTime = now + (paceBase + Math.random() * paceJitter) * safeMult;
 
-  const sectorAns = response?.answers?.zookeeper_sector;
-  const probabilities =
-    sectorAns && typeof sectorAns.probabilities === 'object' && sectorAns.probabilities
-      ? sectorAns.probabilities
-      : {};
+  let queue = state.systemSearchQueue;
+  let idx = state.systemSearchIndex || 0;
 
-  let predictedSector =
-    typeof sectorAns?.choice === 'string' && sectorAns.choice
-      ? sectorAns.choice
-      : null;
-
-  let topProb =
-    predictedSector && typeof probabilities[predictedSector] === 'number'
-      ? probabilities[predictedSector]
-      : typeof sectorAns?.confidence === 'number'
-        ? sectorAns.confidence
-        : null;
-
-  for (const [sec, prob] of Object.entries(probabilities)) {
-    if (typeof prob === 'number' && (topProb === null || prob > topProb)) {
-      predictedSector = sec;
-      topProb = prob;
-    }
+  if (!queue || queue.length === 0 || idx >= queue.length) {
+    queue = shuffleArray(ALL_SECTORS);
+    idx = 0;
   }
 
-  if (!predictedSector) {
-    return { state, event: 'ignored' };
-  }
+  const inspectedSector = queue[idx];
+  const nextIndex = idx + 1;
 
-  if (state.phase !== 'playing' || state.winner !== null) {
-    return {
-      event: 'telemetry_only',
-      state: {
-        ...state,
-        systemSource: 'live',
-        systemLatencyMs: latencyMs,
-        systemElapsedMs: cleanElapsedMs,
-        systemPredictedSector: predictedSector,
-        systemConfidence: topProb,
-        systemMissed: predictedSector !== state.actualSector,
-      },
-    };
-  }
+  // Does the zookeeper currently occupy this inspected sector (via silent pointer or initial)?
+  const isTargetHere = inspectedSector === liveSector || inspectedSector === state.actualSector;
+  const spotRate = difficulty === 'hard' ? 0.95 : difficulty === 'easy' ? 0.75 : 0.88;
 
-  if (predictedSector === state.actualSector) {
+  if (isTargetHere && Math.random() < spotRate) {
+    const roundStart = (typeof window !== 'undefined' && window.__ZOO_ROUND_START_MS__) || (now - 1000);
+    const elapsed = Math.max(100, Math.round(now - roundStart));
     return {
       event: 'system_win',
       state: {
@@ -288,27 +250,21 @@ export function applyDecisionResponse(state, response, elapsedMs) {
         phase: 'gameover',
         winner: 'system',
         systemScore: state.systemScore + 1,
-        systemSource: 'live',
-        systemLatencyMs: latencyMs,
-        systemElapsedMs: cleanElapsedMs,
-        systemPredictedSector: predictedSector,
-        systemConfidence: topProb,
-        systemMissed: false,
-        lastMissSector: null,
+        systemElapsedMs: elapsed,
+        systemSearchIndex: nextIndex,
+        systemNextSearchTime: nextSearchTime,
+        actualSector: liveSector || state.actualSector,
       },
     };
   }
 
   return {
-    event: 'system_miss',
+    event: 'system_search_miss',
     state: {
       ...state,
-      systemSource: 'live',
-      systemLatencyMs: latencyMs,
-      systemElapsedMs: cleanElapsedMs,
-      systemPredictedSector: predictedSector,
-      systemConfidence: topProb,
-      systemMissed: true,
+      systemSearchQueue: queue,
+      systemSearchIndex: nextIndex,
+      systemNextSearchTime: nextSearchTime,
     },
   };
 }
@@ -375,4 +331,11 @@ export function stepConfettiPool(pool, rawDt) {
     activeCount++;
   }
   return activeCount;
+}
+
+export function applyDecisionResponse(state, response, elapsedMs) {
+  if (!state || !response) {
+    return { state, event: 'ignored' };
+  }
+  return { state, event: 'ignored' };
 }

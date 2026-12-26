@@ -110,10 +110,10 @@ function getCurrentViewportTier(): IntroViewportTier {
 }
 
 const HABITAT_NAMES: Record<ZooHabitatId, string> = {
-  savanna: 'Savanna',
+  savanna: 'Savane',
   jungle: 'Jungle',
-  polar: 'Polar',
-  lagoon: 'Lagoon',
+  polar: 'Polaire',
+  lagoon: 'Lagon',
 };
 
 function prefersReducedMotionNow(): boolean {
@@ -593,8 +593,8 @@ export function ZookeeperHomeIntro({ onStart }: ZookeeperHomeIntroProps) {
 
           <div className="intro-hero-copy">
             <p className="intro-oneliner">
-              Race the System to spot the hidden zoo keeper
-              across 4 habitats!
+              Affrontez le Système pour retrouver le gardien du zoo
+              caché à travers 4 habitats !
             </p>
           </div>
         </div>
@@ -611,7 +611,7 @@ export function ZookeeperHomeIntro({ onStart }: ZookeeperHomeIntroProps) {
             >
               <img
                 src={current.cropDataUrl}
-                alt={`Sector ${current.sector} in ${current.habitatLabel} habitat`}
+                alt={`Secteur ${current.sector} dans l'habitat ${current.habitatLabel}`}
                 width={cropWidth}
                 height={cropHeight}
                 className="intro-photo-img is-pixel"
@@ -644,7 +644,7 @@ export function ZookeeperHomeIntro({ onStart }: ZookeeperHomeIntroProps) {
             data-start="true"
             data-testid="try-it-yourself-btn"
           >
-            <span>Play now</span>
+            <span>Jouer maintenant</span>
             <span className="material-symbols-outlined" aria-hidden="true">
               arrow_forward
             </span>

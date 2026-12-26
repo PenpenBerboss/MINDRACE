@@ -106,7 +106,7 @@ p {
 }
 
 .studio-header.is-home .top-bar-inner {
-  max-width: none;
+  max-width: 1200px;
 }
 
 .top-bar-inner {
@@ -469,6 +469,13 @@ button:disabled {
   align-items: start;
 }
 
+.studio-single-stage {
+  width: 100%;
+  max-width: var(--play-max-width, 1480px);
+  margin-inline: auto;
+  padding-inline: 20px;
+}
+
 .card {
   background-color: var(--md-sys-color-surface);
   color: var(--md-sys-color-on-surface);
@@ -693,6 +700,15 @@ button:disabled {
   color: var(--md-sys-color-on-surface-variant);
 }
 
+.zoo-outcome-countdown {
+  font-family: var(--md-ref-typeface-plain);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--md-sys-color-primary);
+  margin-top: 2px;
+}
+
 .btn-primary.zoo-outcome-cta {
   margin-top: 6px;
   height: 44px;
@@ -754,6 +770,44 @@ button:disabled {
 .game-zoom-group {
   flex: 1 1 auto;
   justify-content: space-between;
+}
+
+.game-zoom-steppers {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.btn-zoom-step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9999px;
+  border: none;
+  background-color: var(--md-sys-color-surface-container);
+  color: var(--md-sys-color-on-surface);
+  cursor: pointer;
+  transition: background-color 150ms ease, opacity 150ms ease, transform 100ms ease;
+}
+
+.btn-zoom-step:hover:not(:disabled) {
+  background-color: var(--md-sys-color-surface-container-high);
+}
+
+.btn-zoom-step:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.btn-zoom-step:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.btn-zoom-step .material-symbols-outlined {
+  font-size: 19px;
 }
 
 .game-controls-row {
@@ -2048,7 +2102,8 @@ button:disabled {
 }
 
 @media (max-width: 600px) {
-  .studio-grid {
+  .studio-grid,
+  .studio-single-stage {
     padding-inline: 8px;
     gap: 10px;
   }
@@ -2215,6 +2270,921 @@ button:disabled {
     width: 100%;
     height: 48px;
     min-height: 48px;
+  }
+}
+
+/* ============================================================================
+   9. Adventure Hub (Campaign Map, Ranked Leagues, Zoo Guide) & Tactical Bar
+   ============================================================================ */
+
+.brand-title-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+
+.hub-nav-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hub-nav-link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 38px;
+  padding: 0 12px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font-family: var(--md-ref-typeface-brand);
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface-variant);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 150ms ease, background-color 150ms ease;
+}
+
+.hub-nav-link:hover {
+  color: var(--md-sys-color-on-surface);
+  background-color: color-mix(in srgb, var(--md-sys-color-on-surface) 6%, transparent);
+}
+
+.hub-nav-link.is-active {
+  color: var(--md-sys-color-primary);
+  font-weight: 600;
+}
+
+.hub-nav-link.is-active::after {
+  content: '';
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 2px;
+  height: 2.5px;
+  border-radius: 9999px;
+  background-color: var(--md-sys-color-primary);
+}
+
+.hub-shell {
+  width: 100%;
+  max-width: 1200px;
+  margin-inline: auto;
+  padding-inline: 24px;
+}
+
+.hub-campaign-layout,
+.hub-guide-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.hub-summary-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.hub-summary-identity {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.hub-keeper-mini {
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-sm);
+  background-color: var(--md-sys-color-surface);
+  image-rendering: pixelated;
+  flex-shrink: 0;
+}
+
+.hub-page-title {
+  font-family: var(--md-ref-typeface-fun);
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--md-sys-color-on-background);
+}
+
+.hub-summary-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+  font-size: 13.5px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.section-subheading {
+  font-family: var(--md-ref-typeface-brand);
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface);
+}
+
+.campaign-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.48fr) minmax(300px, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.campaign-map-card {
+  padding: 14px;
+}
+
+.campaign-map-viewport {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1000 / 420;
+  min-height: 250px;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background-color: var(--md-sys-color-surface-container-low);
+}
+
+.campaign-map-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.map-biome-savanna {
+  fill: color-mix(in srgb, var(--md-sys-color-amber-tonal) 55%, var(--md-sys-color-surface-container-low));
+}
+
+.map-biome-jungle {
+  fill: color-mix(in srgb, var(--md-sys-color-green-tonal) 55%, var(--md-sys-color-surface-container-low));
+}
+
+.map-biome-polar {
+  fill: color-mix(in srgb, var(--md-sys-color-blue-tonal) 50%, var(--md-sys-color-surface-container-low));
+}
+
+.map-biome-lagoon {
+  fill: color-mix(in srgb, var(--md-sys-color-teal-tonal) 52%, var(--md-sys-color-surface-container-low));
+}
+
+.map-region-text {
+  font-family: var(--md-ref-typeface-brand);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  fill: var(--md-sys-color-on-surface-variant);
+  opacity: 0.78;
+}
+
+.map-terrain-props rect {
+  fill: color-mix(in srgb, var(--md-sys-color-on-surface) 9%, transparent);
+}
+
+.map-trail-underlay {
+  stroke: var(--md-sys-color-surface-container-highest);
+  stroke-width: 12;
+  stroke-linecap: round;
+}
+
+.map-trail-dashes {
+  stroke: var(--md-sys-color-primary);
+  stroke-opacity: 0.52;
+  stroke-width: 3.5;
+  stroke-dasharray: 8 9;
+  stroke-linecap: round;
+}
+
+.campaign-nodes-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.campaign-node {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  z-index: 2;
+}
+
+.campaign-node-badge {
+  width: 38px;
+  height: 38px;
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--md-ref-typeface-fun);
+  font-size: 16px;
+  font-weight: 700;
+  border: 2.5px solid var(--md-sys-color-surface);
+  transition: transform 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+.campaign-node-badge .material-symbols-outlined {
+  font-size: 18px;
+}
+
+.campaign-node.is-unlocked .campaign-node-badge {
+  background-color: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+}
+
+.campaign-node.is-boss.is-unlocked .campaign-node-badge {
+  width: 44px;
+  height: 44px;
+  background-color: var(--md-sys-color-tertiary);
+  color: var(--md-sys-color-on-tertiary);
+}
+
+.campaign-node.is-locked .campaign-node-badge {
+  background-color: var(--md-sys-color-surface-container-highest);
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.campaign-node.is-next .campaign-node-badge {
+  animation: gm3-node-pulse 1.9s ease-in-out infinite;
+}
+
+@keyframes gm3-node-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--md-sys-color-primary) 42%, transparent);
+  }
+  60% {
+    box-shadow: 0 0 0 8px color-mix(in srgb, var(--md-sys-color-primary) 0%, transparent);
+  }
+}
+
+.campaign-node.is-selected .campaign-node-badge {
+  transform: scale(1.15);
+  box-shadow:
+    0 0 0 3px var(--md-sys-color-primary-container),
+    0 4px 12px color-mix(in srgb, var(--md-sys-color-scrim) 24%, transparent);
+}
+
+.campaign-node.is-boss.is-selected .campaign-node-badge {
+  box-shadow:
+    0 0 0 3px var(--md-sys-color-tertiary-container),
+    0 4px 12px color-mix(in srgb, var(--md-sys-color-scrim) 24%, transparent);
+}
+
+.campaign-node-stars {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 1px 4px;
+  border-radius: 9999px;
+  background-color: color-mix(in srgb, var(--md-sys-color-surface) 90%, transparent);
+}
+
+.node-star {
+  font-size: 12px;
+  color: var(--md-sys-color-outline-variant);
+}
+
+.node-star.is-earned {
+  color: var(--md-sys-color-tertiary);
+  font-variation-settings: 'FILL' 1;
+}
+
+.campaign-briefing-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.briefing-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--md-sys-color-primary);
+}
+
+.briefing-title {
+  font-family: var(--md-ref-typeface-fun);
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--md-sys-color-on-surface);
+}
+
+.briefing-desc {
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.briefing-specs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background-color: var(--md-sys-color-surface-container-low);
+}
+
+.briefing-spec-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.spec-label {
+  font-size: 12.5px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.spec-value {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface);
+  text-align: right;
+}
+
+.briefing-rewards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.briefing-reward-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.briefing-reward-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px 4px 6px;
+  border-radius: var(--radius-sm);
+  background-color: var(--md-sys-color-surface-container-low);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface);
+}
+
+.briefing-reward-chip .material-symbols-outlined {
+  font-size: 18px;
+  color: var(--md-sys-color-primary);
+}
+
+.briefing-stars-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.briefing-star {
+  font-size: 20px;
+  color: var(--md-sys-color-outline-variant);
+}
+
+.briefing-star.is-earned {
+  color: var(--md-sys-color-tertiary);
+  font-variation-settings: 'FILL' 1;
+}
+
+.briefing-stars-text {
+  margin-left: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.briefing-launch-btn {
+  width: 100%;
+  height: 44px;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+/* Ranked League View */
+.hub-ranked-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(280px, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.ranked-hero-card {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.ranked-league-header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.ranked-emblem {
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-md);
+  background-color: var(--md-sys-color-tertiary-container);
+  color: var(--md-sys-color-on-tertiary-container);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ranked-emblem .material-symbols-outlined {
+  font-size: 30px;
+}
+
+.ranked-progress-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ranked-progress-labels {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.ranked-progress-track {
+  width: 100%;
+  height: 10px;
+  border-radius: 9999px;
+  background-color: var(--md-sys-color-surface-container);
+  overflow: hidden;
+}
+
+.ranked-progress-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background-color: var(--md-sys-color-primary);
+  transition: width 220ms ease;
+}
+
+.ranked-setup-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+
+.ranked-difficulty-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ranked-launch-btn {
+  height: 44px;
+  padding: 0 24px;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.ranked-leagues-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.leagues-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.league-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background-color: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.league-row.is-reached {
+  color: var(--md-sys-color-on-surface);
+}
+
+.league-row.is-current {
+  background-color: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+  font-weight: 600;
+}
+
+.league-row-icon {
+  font-size: 20px;
+}
+
+.league-row-name {
+  flex: 1 1 auto;
+  font-size: 13.5px;
+}
+
+.league-row-threshold {
+  font-size: 12.5px;
+}
+
+/* Guide & Discovery Log View */
+.guide-section-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.tools-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.tool-guide-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background-color: var(--md-sys-color-surface-container-low);
+}
+
+.tool-guide-item.is-locked {
+  opacity: 0.72;
+}
+
+.tool-guide-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-sm);
+  background-color: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.tool-guide-item.is-locked .tool-guide-icon {
+  background-color: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.tool-guide-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.tool-guide-title {
+  font-family: var(--md-ref-typeface-brand);
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface);
+}
+
+.tool-guide-desc {
+  font-size: 13px;
+  color: var(--md-sys-color-on-surface-variant);
+  line-height: 1.4;
+}
+
+.tool-guide-status {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--md-sys-color-primary);
+}
+
+.tool-guide-item.is-locked .tool-guide-status {
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.animals-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.animal-guide-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background-color: var(--md-sys-color-surface-container-low);
+}
+
+.animal-guide-item.is-locked {
+  opacity: 0.78;
+}
+
+.animal-guide-thumb {
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-sm);
+  background-color: var(--md-sys-color-surface);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.animal-guide-canvas {
+  display: block;
+  image-rendering: pixelated;
+}
+
+.animal-guide-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.animal-guide-name {
+  font-family: var(--md-ref-typeface-brand);
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface);
+}
+
+.animal-guide-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--md-sys-color-primary);
+}
+
+.animal-guide-item.is-locked .animal-guide-meta {
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.animal-guide-fact {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+/* In-Game Sound Toggle, Tactical Bar & Stage Summary */
+.btn-sound-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9999px;
+  border: none;
+  background-color: var(--md-sys-color-surface-container);
+  color: var(--md-sys-color-on-surface-variant);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.btn-sound-toggle:hover {
+  background-color: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface);
+}
+
+.btn-sound-toggle .material-symbols-outlined {
+  font-size: 18px;
+}
+
+.game-tactical-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.tactical-tools-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.btn-tactical-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 9999px;
+  border: none;
+  background-color: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  font-family: var(--md-ref-typeface-brand);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 150ms ease, transform 120ms ease;
+}
+
+.btn-tactical-tool:hover:not(:disabled) {
+  background-color: color-mix(
+    in srgb,
+    var(--md-sys-color-on-secondary-container) 10%,
+    var(--md-sys-color-secondary-container)
+  );
+}
+
+.btn-tactical-tool:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.btn-tactical-tool .material-symbols-outlined {
+  font-size: 17px;
+}
+
+.btn-tactical-tool.is-locked,
+.btn-tactical-tool.is-used {
+  background-color: var(--md-sys-color-surface-container);
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.btn-tactical-tool.is-active-fx {
+  background-color: var(--md-sys-color-tertiary-container);
+  color: var(--md-sys-color-on-tertiary-container);
+  opacity: 1;
+}
+
+.game-inline-feedback {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--md-sys-color-primary);
+  margin-left: auto;
+}
+
+.zoo-stage-summary-card {
+  max-width: min(440px, calc(100% - 24px));
+  gap: 12px;
+}
+
+.summary-stars-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.summary-star {
+  font-size: 30px;
+  color: var(--md-sys-color-outline-variant);
+}
+
+.summary-star.is-earned {
+  color: var(--md-sys-color-tertiary);
+  font-variation-settings: 'FILL' 1;
+}
+
+.summary-unlocks {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background-color: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.summary-actions-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.zoo-outcome-secondary {
+  height: 44px;
+  padding: 0 18px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ranked-delta-line {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.ranked-delta-line.is-pos {
+  color: var(--md-sys-color-primary);
+}
+
+.ranked-delta-line.is-neg {
+  color: var(--md-sys-color-error);
+}
+
+@media (max-width: 960px) {
+  .campaign-workspace,
+  .hub-ranked-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tools-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 680px) {
+  .hub-shell {
+    padding-inline: 12px;
+  }
+
+  .studio-header.is-home .top-bar-inner {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+
+  .hub-nav-links {
+    order: 3;
+    width: 100%;
+    justify-content: space-between;
+    border-top: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 40%, transparent);
+    padding-top: 4px;
+  }
+
+  .hub-nav-link {
+    flex: 1 1 0;
+    padding: 0 6px;
+    font-size: 13px;
+  }
+
+  .hub-page-title {
+    font-size: 21px;
+  }
+
+  .campaign-map-card {
+    padding: 10px;
+  }
+
+  .campaign-node-badge {
+    width: 32px;
+    height: 32px;
+    font-size: 13.5px;
+  }
+
+  .campaign-node.is-boss.is-unlocked .campaign-node-badge {
+    width: 36px;
+    height: 36px;
+  }
+
+  .node-star {
+    font-size: 10px;
+  }
+
+  .game-inline-feedback {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .ranked-setup-row {
+    align-items: stretch;
+  }
+
+  .ranked-launch-btn {
+    width: 100%;
   }
 }
 

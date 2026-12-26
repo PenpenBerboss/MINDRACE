@@ -9,7 +9,7 @@ export type PlayViewportTier = 'sm' | 'md' | 'lg' | 'xl';
 export interface PlayViewportLayout {
   tier: PlayViewportTier;
   maxWidthPx: number;
-  portraitSizePx: 60 | 80;
+  portraitSizePx: number;
 }
 
 export interface ZooRaceState {
@@ -20,13 +20,16 @@ export interface ZooRaceState {
   systemScore: number;
   playerTimeMs: number | null;
   systemElapsedMs: number | null;
-  systemLatencyMs: number | null;
-  systemPredictedSector: string | null;
-  systemConfidence: number | null;
-  systemSource: 'live' | null;
-  systemMissed: boolean;
+  systemLatencyMs?: number | null;
+  systemPredictedSector?: string | null;
+  systemConfidence?: number | null;
+  systemSource?: 'live' | null;
+  systemMissed?: boolean;
   missedSectors: string[];
   lastMissSector: string | null;
+  systemSearchQueue?: string[];
+  systemSearchIndex?: number;
+  systemNextSearchTime?: number;
 }
 
 export interface ConfettiParticle {
@@ -70,6 +73,7 @@ export function applyHumanSectorClick(
   state: ZooRaceState,
   guessedSector: string,
   elapsedMs: number,
+  liveSector?: string,
 ): {
   state: ZooRaceState;
   event: 'ignored' | 'player_win' | 'miss';
@@ -82,6 +86,16 @@ export function applyDecisionResponse(
   state: ZooRaceState;
   event: 'ignored' | 'telemetry_only' | 'system_win' | 'system_miss';
 };
+export function stepSystemSearch(
+  state: ZooRaceState,
+  now: number,
+  liveSector?: string,
+  difficulty?: 'easy' | 'medium' | 'hard',
+  paceMultiplier?: number,
+): {
+  state: ZooRaceState;
+  event: 'ignored' | 'system_win' | 'system_search_miss';
+};
 export function createConfettiPool(capacity?: number): ConfettiParticle[];
 export function clearConfettiPool(pool: ConfettiParticle[]): void;
 export function spawnConfettiBurst(
@@ -90,3 +104,9 @@ export function spawnConfettiBurst(
   originY: number,
 ): void;
 export function stepConfettiPool(pool: ConfettiParticle[], rawDt: number): number;
+
+declare global {
+  interface Window {
+    __ZOO_ROUND_START_MS__?: number;
+  }
+}

@@ -54,15 +54,15 @@ export const ALL_SECTORS: readonly SectorId[] = [
 ] as const;
 
 export const DIFFICULTY_VISITOR_COUNTS: Record<ZooDifficulty, number> = {
-  easy: 28,
-  medium: 46,
-  hard: 68,
+  easy: 48,
+  medium: 84,
+  hard: 130,
 };
 
 export const DIFFICULTY_ANIMAL_COUNTS: Record<ZooDifficulty, number> = {
-  easy: 38,
-  medium: 52,
-  hard: 66,
+  easy: 52,
+  medium: 78,
+  hard: 105,
 };
 
 export const DEFAULT_ZOO_WIDTH = 960;
@@ -203,6 +203,8 @@ export interface ZooOverlayOptions {
   pulsePhase?: number;
   /** Elapsed scene animation time in seconds (0 = static initial pose). */
   animTimeSec?: number;
+  /** Optional overridden animation clock for the Zookeeper (used by whistle pause). */
+  zookeeperAnimTimeSec?: number;
 }
 
 interface PoolRect {
@@ -537,10 +539,53 @@ const HABITAT_HERD_ROTATION: Record<ZooHabitatId, readonly ZooAnimalKind[]> = {
 };
 
 const HABITAT_PROPS: Record<ZooHabitatId, readonly ZooPropKind[]> = {
-  savanna: ['acacia_tree', 'kopje_rock', 'feeding_trough', 'wooden_fence', 'habitat_sign'],
-  jungle: ['bamboo_clump', 'bamboo_clump', 'feeding_trough', 'wooden_fence', 'habitat_sign'],
-  polar: ['ice_arch', 'feeding_trough', 'wooden_fence', 'habitat_sign'],
-  lagoon: ['palm_tree', 'kopje_rock', 'feeding_trough', 'wooden_fence', 'habitat_sign'],
+  savanna: [
+    'acacia_tree',
+    'kopje_rock',
+    'feeding_trough',
+    'wooden_fence',
+    'habitat_sign',
+    'acacia_tree',
+    'kopje_rock',
+    'wooden_fence',
+    'kopje_rock',
+    'feeding_trough',
+  ],
+  jungle: [
+    'bamboo_clump',
+    'bamboo_clump',
+    'feeding_trough',
+    'wooden_fence',
+    'habitat_sign',
+    'bamboo_clump',
+    'kopje_rock',
+    'wooden_fence',
+    'bamboo_clump',
+    'feeding_trough',
+  ],
+  polar: [
+    'ice_arch',
+    'feeding_trough',
+    'wooden_fence',
+    'habitat_sign',
+    'ice_arch',
+    'kopje_rock',
+    'wooden_fence',
+    'ice_arch',
+    'feeding_trough',
+  ],
+  lagoon: [
+    'palm_tree',
+    'kopje_rock',
+    'feeding_trough',
+    'wooden_fence',
+    'habitat_sign',
+    'palm_tree',
+    'wooden_fence',
+    'kopje_rock',
+    'palm_tree',
+    'feeding_trough',
+  ],
 };
 
 function pick<T>(rng: () => number, items: readonly T[]): T {
@@ -651,7 +696,7 @@ export function generateZooScene(config: ZooConfig = {}): ZooScene {
 
     for (let pIdx = 0; pIdx < propList.length; pIdx++) {
       const kind = propList[pIdx];
-      for (let attempt = 0; attempt < 85; attempt++) {
+      for (let attempt = 0; attempt < 120; attempt++) {
         const sec = pick(rng, habSectors);
         // Keep tall trees/arches out of trueSector so nothing crowds the Zookeeper
         if (
@@ -664,13 +709,13 @@ export function generateZooScene(config: ZooConfig = {}): ZooScene {
           continue;
         }
         const sb = getSectorBounds(sec, width, height);
-        const px = snapPixel(sb.x + 40 + rng() * Math.max(12, sb.width - 80));
-        const py = snapPixel(sb.y + 62 + rng() * Math.max(12, sb.height - 76));
+        const px = snapPixel(sb.x + 36 + rng() * Math.max(12, sb.width - 72));
+        const py = snapPixel(sb.y + 60 + rng() * Math.max(12, sb.height - 72));
 
         if (isNearSectorCornerBadge(px, py, width, height)) continue;
         // Keep props off the central visitor promenade cross (x in 446..514, y in 268..332)
-        if (Math.abs(px - width * 0.5) < 42 || Math.abs(py - height * 0.5) < 36) continue;
-        if (isInsideWaterPool(px, py, pools, 26, 16)) continue;
+        if (Math.abs(px - width * 0.5) < 38 || Math.abs(py - height * 0.5) < 32) continue;
+        if (isInsideWaterPool(px, py, pools, 24, 14)) continue;
 
         const candidateProp: ZooPropEntity = {
           id: `prop-${hab}-${pIdx}`,
@@ -683,22 +728,22 @@ export function generateZooScene(config: ZooConfig = {}): ZooScene {
         };
         const propBox = getPropBoundingBox(candidateProp);
 
-        if (!isClearOfZookeeper(px, py, propBox, zookeeper, zookeeperBox, 12)) {
+        if (!isClearOfZookeeper(px, py, propBox, zookeeper, zookeeperBox, 10)) {
           continue;
         }
         if (
-          propBox.left < sb.x + 6 ||
-          propBox.right > sb.x + sb.width - 6 ||
-          propBox.top < sb.y + 6 ||
-          propBox.bottom > sb.y + sb.height - 6
+          propBox.left < sb.x + 4 ||
+          propBox.right > sb.x + sb.width - 4 ||
+          propBox.top < sb.y + 4 ||
+          propBox.bottom > sb.y + sb.height - 4
         ) {
           continue;
         }
 
         const tooClose = props.some(
           (existing) =>
-            Math.hypot(existing.x - px, existing.y - py) < 88 ||
-            boxesOverlap(getPropBoundingBox(existing), propBox, 6),
+            Math.hypot(existing.x - px, existing.y - py) < 52 ||
+            boxesOverlap(getPropBoundingBox(existing), propBox, 4),
         );
         if (tooClose) continue;
 
@@ -914,8 +959,8 @@ export function generateZooScene(config: ZooConfig = {}): ZooScene {
     return true;
   };
 
-  // Spawn 3–4 lookalike decoys in distinct non-target sectors
-  const decoyCount = difficulty === 'easy' ? 3 : 4;
+  // Spawn 5–9 lookalike decoys in distinct non-target sectors
+  const decoyCount = difficulty === 'hard' ? 9 : difficulty === 'medium' ? 7 : 5;
   const otherSectors = ALL_SECTORS.filter((s) => s !== trueSector);
   const decoySectors: SectorId[] = [];
 
@@ -954,13 +999,13 @@ export function generateZooScene(config: ZooConfig = {}): ZooScene {
   // Preferentially bias ~84% of regular visitors onto the cobblestone cross-promenades and outer
   // enclosure viewing edges so the 4 habitats read unmistakably as animal-rich wildlife enclosures.
   const targetTotalCharacters = visitorCount + 1;
-  const baseDist = difficulty === 'hard' ? 22 : difficulty === 'medium' ? 26 : 30;
+  const baseDist = difficulty === 'hard' ? 16 : difficulty === 'medium' ? 20 : 24;
   let safetyCounter = 0;
   let sectorCycle = 0;
 
   while (
     characters.length < targetTotalCharacters &&
-    safetyCounter < targetTotalCharacters * 160
+    safetyCounter < targetTotalCharacters * 220
   ) {
     safetyCounter++;
     const relaxFactor =
@@ -1064,15 +1109,33 @@ export function generateZooScene(config: ZooConfig = {}): ZooScene {
     sec: SectorId,
     isZookeeper: boolean,
   ): boolean => {
+    if (isZookeeper) {
+      // Zookeeper can roam freely across ALL sectors (A1..D4) and cross any sector border!
+      if (px < 28 || px > width - 28 || py < 60 || py > height - 16) {
+        return false;
+      }
+      if (isInsideWaterPool(px, py, pools, 10, 6)) return false;
+
+      const charBox = getCharacterBoundingBox({ x: px, y: py });
+      for (const p of props) {
+        const pBox = getPropBoundingBox(p);
+        const baseBox: EntityBox = {
+          left: pBox.left + 4,
+          top: p.y - 24,
+          right: pBox.right - 4,
+          bottom: pBox.bottom,
+        };
+        if (boxesOverlap(charBox, baseBox, 2)) return false;
+      }
+      return true;
+    }
+
     const sb = getSectorBounds(sec, width, height);
-    const padX = isZookeeper ? 34 : 24;
-    const padTop = isZookeeper ? 70 : 54;
-    const padBot = isZookeeper ? 18 : 10;
     if (
-      px < sb.x + padX ||
-      px > sb.x + sb.width - padX ||
-      py < sb.y + padTop ||
-      py > sb.y + sb.height - padBot
+      px < sb.x + 20 ||
+      px > sb.x + sb.width - 20 ||
+      py < sb.y + 50 ||
+      py > sb.y + sb.height - 10
     ) {
       return false;
     }
@@ -1101,11 +1164,14 @@ export function generateZooScene(config: ZooConfig = {}): ZooScene {
     sec: SectorId,
     isZookeeper: boolean,
   ): boolean => {
-    for (let step = 1; step <= 4; step++) {
-      const t = step / 4;
+    const dist = Math.hypot(x1 - x0, y1 - y0);
+    const steps = isZookeeper ? Math.max(6, Math.ceil(dist / 24)) : 5;
+    for (let step = 1; step <= steps; step++) {
+      const t = step / steps;
       const sx = x0 + (x1 - x0) * t;
       const sy = y0 + (y1 - y0) * t;
-      if (!isPatrolPointSafe(sx, sy, sec, isZookeeper)) {
+      const stepSec = isZookeeper ? pointToSector(sx, sy, width, height) : sec;
+      if (!isPatrolPointSafe(sx, sy, stepSec, isZookeeper)) {
         return false;
       }
     }
@@ -1115,45 +1181,79 @@ export function generateZooScene(config: ZooConfig = {}): ZooScene {
   for (const ch of characters) {
     const isZk = ch.role === 'zookeeper';
     const baseSpeed = isZk
-      ? 22 + rng() * 10
+      ? 36 + rng() * 14
       : ch.role === 'decoy'
         ? 20 + rng() * 14
         : 16 + rng() * 18;
     const speedPxPerSec = Number((baseSpeed * difficultySpeedScale).toFixed(2));
-    const phaseOffsetSec = Number((rng() * 12).toFixed(2));
-    const pauseSec = Number((isZk ? 0.35 + rng() * 0.45 : 0.45 + rng() * 0.9).toFixed(2));
+    const phaseOffsetSec = isZk ? 0 : Number((rng() * 12).toFixed(2));
+    // Zookeeper NEVER pauses (pauseSec = 0) so he is perpetually in motion
+    const pauseSec = isZk ? 0 : Number((0.35 + rng() * 0.75).toFixed(2));
 
-    let secondWp: ZooPatrolWaypoint | null = null;
-    let thirdWp: ZooPatrolWaypoint | null = null;
+    const waypoints: ZooPatrolWaypoint[] = [{ x: ch.x, y: ch.y }];
 
     if (isZk) {
-      const targetSector = pick(rng, ALL_SECTORS);
-      const tb = getSectorBounds(targetSector, width, height);
-      for (let attempt = 0; attempt < 25; attempt++) {
-        const tx = snapPixel(tb.x + 40 + rng() * Math.max(10, tb.width - 80));
-        const ty = snapPixel(tb.y + 70 + rng() * Math.max(10, tb.height - 90));
-        if (Math.hypot(tx - ch.x, ty - ch.y) < 30) continue;
-        const targetSec = pointToSector(tx, ty, width, height);
-        if (isSegmentSafe(ch.x, ch.y, tx, ty, targetSec, true)) {
-          secondWp = { x: tx, y: ty };
-          break;
-        }
-      }
-      if (secondWp) {
-        const thirdSector = pick(rng, ALL_SECTORS);
-        const tb3 = getSectorBounds(thirdSector, width, height);
-        for (let attempt = 0; attempt < 25; attempt++) {
-          const tx = snapPixel(tb3.x + 40 + rng() * Math.max(10, tb3.width - 80));
-          const ty = snapPixel(tb3.y + 70 + rng() * Math.max(10, tb3.height - 90));
-          if (Math.hypot(tx - secondWp.x, ty - secondWp.y) < 30) continue;
-          const targetSec3 = pointToSector(tx, ty, width, height);
-          if (isSegmentSafe(secondWp.x, secondWp.y, tx, ty, targetSec3, true)) {
-            thirdWp = { x: tx, y: ty };
+      let currentPt: ZooPatrolWaypoint = { x: ch.x, y: ch.y };
+      let currentSec: SectorId = pointToSector(ch.x, ch.y, width, height);
+      const numTargetWaypoints = 8 + Math.floor(rng() * 4); // 8 to 11 unpredictable stops across the whole map
+
+      for (let w = 0; w < numTargetWaypoints; w++) {
+        const isLastLeg = w === numTargetWaypoints - 1;
+        // Prefer picking a DIFFERENT sector so he crosses multiple squares continuously
+        const candidateSectors = ALL_SECTORS.filter((s) => s !== currentSec);
+        let pickedWp: ZooPatrolWaypoint | null = null;
+        let pickedSec: SectorId = currentSec;
+
+        for (let attempt = 0; attempt < 60; attempt++) {
+          const targetSector = pick(rng, candidateSectors);
+          const tb = getSectorBounds(targetSector, width, height);
+          const tx = snapPixel(tb.x + 28 + rng() * Math.max(12, tb.width - 56));
+          const ty = snapPixel(tb.y + 56 + rng() * Math.max(12, tb.height - 72));
+          if (Math.hypot(tx - currentPt.x, ty - currentPt.y) < 90) continue;
+
+          if (
+            isSegmentSafe(currentPt.x, currentPt.y, tx, ty, targetSector, true) &&
+            (!isLastLeg || isSegmentSafe(tx, ty, ch.x, ch.y, targetSector, true))
+          ) {
+            pickedWp = { x: tx, y: ty };
+            pickedSec = targetSector;
             break;
           }
         }
+
+        // Relaxed fallback without minimum distance or closing check if needed
+        if (!pickedWp) {
+          for (let attempt = 0; attempt < 40; attempt++) {
+            const targetSector = pick(rng, candidateSectors);
+            const tb = getSectorBounds(targetSector, width, height);
+            const tx = snapPixel(tb.x + 28 + rng() * Math.max(12, tb.width - 56));
+            const ty = snapPixel(tb.y + 56 + rng() * Math.max(12, tb.height - 72));
+            if (isSegmentSafe(currentPt.x, currentPt.y, tx, ty, targetSector, true)) {
+              pickedWp = { x: tx, y: ty };
+              pickedSec = targetSector;
+              break;
+            }
+          }
+        }
+
+        if (pickedWp) {
+          waypoints.push(pickedWp);
+          currentPt = pickedWp;
+          currentSec = pickedSec;
+        }
+      }
+
+      // Guarantee at least cross-map patrol if all random attempts failed
+      if (waypoints.length < 2) {
+        const centralX = snapPixel(width * 0.5);
+        const centralY = snapPixel(height * 0.5);
+        if (isPatrolPointSafe(centralX, centralY, pointToSector(centralX, centralY, width, height), true)) {
+          waypoints.push({ x: centralX, y: centralY });
+        }
       }
     } else {
+      let secondWp: ZooPatrolWaypoint | null = null;
+      let thirdWp: ZooPatrolWaypoint | null = null;
       const radii = [56, 40, 26, 14];
       for (const maxR of radii) {
         for (let attempt = 0; attempt < 14; attempt++) {
@@ -1171,6 +1271,7 @@ export function generateZooScene(config: ZooConfig = {}): ZooScene {
       }
 
       if (secondWp) {
+        waypoints.push(secondWp);
         for (let attempt = 0; attempt < 10; attempt++) {
           const angle = rng() * Math.PI * 2;
           const dist = 20 + rng() * 26;
@@ -1183,17 +1284,10 @@ export function generateZooScene(config: ZooConfig = {}): ZooScene {
             isSegmentSafe(tx, ty, ch.x, ch.y, ch.sector, false)
           ) {
             thirdWp = { x: tx, y: ty };
+            waypoints.push(thirdWp);
             break;
           }
         }
-      }
-    }
-
-    const waypoints: ZooPatrolWaypoint[] = [{ x: ch.x, y: ch.y }];
-    if (secondWp) {
-      waypoints.push(secondWp);
-      if (thirdWp) {
-        waypoints.push(thirdWp);
       }
     }
 
@@ -1795,11 +1889,12 @@ export function resolveCharacterStateAtTime(
   ch: ZooCharacter,
   timeSec: number,
 ): AnimatedCharacterPose {
-  if (!Number.isFinite(timeSec) || timeSec <= 0 || !ch.patrol || ch.patrol.waypoints.length < 2) {
+  if (!Number.isFinite(timeSec) || timeSec < 0 || !ch.patrol || ch.patrol.waypoints.length < 2) {
     return { x: ch.x, y: ch.y, facing: ch.facing, walkFrame: 0 };
   }
 
   const { waypoints, speedPxPerSec, phaseOffsetSec, pauseSec } = ch.patrol;
+  const isZookeeper = ch.role === 'zookeeper';
   const n = waypoints.length;
   const segCount = n === 2 ? 2 : n;
   let totalCycleSec = 0;
@@ -1838,7 +1933,7 @@ export function resolveCharacterStateAtTime(
       const traveledPx = frac * seg.dist;
       const stepIdx = Math.floor(traveledPx / 6) % 4;
       const walkFrame: 0 | 1 | 2 | 3 =
-        stepIdx === 1 ? 1 : stepIdx === 3 ? 3 : 0;
+        stepIdx === 1 ? 1 : stepIdx === 3 ? 3 : (isZookeeper ? 1 : 0);
       return {
         x: snapPixel(rawX, 1),
         y: snapPixel(rawY, 1),
@@ -1847,7 +1942,7 @@ export function resolveCharacterStateAtTime(
       };
     }
     t -= seg.moveSec;
-    if (t < pauseSec) {
+    if (pauseSec > 0 && t < pauseSec) {
       const dx = seg.to.x - seg.from.x;
       const facing: -1 | 1 =
         Math.abs(dx) >= 1.5 ? (dx >= 0 ? 1 : -1) : ch.facing;
@@ -1861,7 +1956,14 @@ export function resolveCharacterStateAtTime(
     t -= pauseSec;
   }
 
-  return { x: ch.x, y: ch.y, facing: ch.facing, walkFrame: 0 };
+  const fallbackSeg = segments[0];
+  const dx = fallbackSeg.to.x - fallbackSeg.from.x;
+  return {
+    x: fallbackSeg.from.x,
+    y: fallbackSeg.from.y,
+    facing: Math.abs(dx) >= 1.5 ? (dx >= 0 ? 1 : -1) : ch.facing,
+    walkFrame: isZookeeper ? 1 : 0,
+  };
 }
 
 /**
@@ -1931,15 +2033,14 @@ export function renderZooScene(
     drawPixelZooBackdrop(ctx, scene.width, scene.height);
   }
 
+  const zkAnimTimeSec = options.zookeeperAnimTimeSec ?? animTimeSec;
   const zkPose = isAnimated
-    ? resolveCharacterStateAtTime(scene.zookeeper, animTimeSec)
+    ? resolveCharacterStateAtTime(scene.zookeeper, zkAnimTimeSec)
     : { x: scene.zookeeper.x, y: scene.zookeeper.y, facing: scene.zookeeper.facing, walkFrame: 0 as const };
 
-  // Subtle sunlit sandy keeper footpath pad beneath the Zookeeper so hat, forest-green vest,
-  // and silver bucket with orange carrot have crisp contrast in every biome (especially Jungle)
-  ctx.fillStyle = 'rgba(250, 243, 224, 0.62)';
-  ctx.fillRect(zkPose.x - 16, zkPose.y - 30, 32, 36);
-  ctx.fillRect(zkPose.x - 20, zkPose.y - 22, 40, 24);
+  // Subtle underfoot shadow pad so the roaming Zookeeper blends naturally with crowds without glowing
+  ctx.fillStyle = 'rgba(250, 243, 224, 0.22)';
+  ctx.fillRect(zkPose.x - 10, zkPose.y - 6, 20, 10);
 
   if (!isAnimated) {
     for (const entity of scene.sortedEntities) {
