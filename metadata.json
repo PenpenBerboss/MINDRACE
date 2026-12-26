@@ -1,0 +1,8 @@
+{
+  "name": "MINDRACE",
+  "description": "**MINDRACE: Your Mind. Your Speed. Your Victory.**\n\nMINDRACE est une plateforme de défis intellectuels et de compétition interactive où observation, logique, mémoire, créativité et rapidité d\u0027esprit sont mises à l\u0027épreuve.\n\nSeul, entre amis ou face à une intelligence artificielle, chaque partie est un nouveau défi. Résous des énigmes, repère les détails invisibles, déjoue les pièges, relève des challenges inattendus et mesure tes capacités face à d\u0027autres joueurs.\n\nExplore une collection de mini-jeux évolutifs, participe à des duels en temps réel, gravis les classements, remporte des tournois et construis ta réputation au fil de tes performances.\n\nMais attention : ici, connaître la réponse ne suffit pas. Il faut aussi savoir la trouver avant les autres.\n\n**MINDRACE : le terrain de jeu des esprits compétitifs.**",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
