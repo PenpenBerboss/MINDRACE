@@ -137,6 +137,8 @@ export interface ResolvedSpriteMatrix {
   readonly pixels: readonly (readonly (string | null)[])[];
 }
 
+export type ZookeeperDisguise = 'classic' | 'explorer' | 'visitor' | 'polar' | 'shadow';
+
 export interface ZookeeperRenderOptions {
   /** Screen pixels per sprite pixel (default: 2 -> 40x56 box). */
   pixelScale?: number;
@@ -146,6 +148,8 @@ export interface ZookeeperRenderOptions {
   facing?: -1 | 1;
   /** Walk-cycle frame (`0` idle, `1` left-leg lift, `2` idle, `3` right-leg lift). */
   walkFrame?: 0 | 1 | 2 | 3;
+  /** Adventure-mode camouflage disguise palette (default: 'classic'). */
+  disguise?: ZookeeperDisguise;
 }
 
 export interface ZooCrowdPaletteOverrides {
@@ -191,9 +195,9 @@ export interface ZooPropRenderOptions {
 // ---------------------------------------------------------------------------
 
 const COMMON_OUTLINE_AND_SHADOW: Readonly<Record<string, string>> = {
-  O: '#111827', // Crisp 1px dark-slate outer contour
-  z: 'rgba(15, 23, 42, 0.22)', // Core ground contact shadow
-  Z: 'rgba(15, 23, 42, 0.10)', // Soft outer shadow ellipse feather
+  O: '#090D16', // Razor-sharp dark-ink outer contour
+  z: 'rgba(15, 23, 42, 0.24)', // Core ground contact shadow
+  Z: 'rgba(15, 23, 42, 0.11)', // Soft outer shadow ellipse feather
 };
 
 /**
@@ -235,6 +239,88 @@ export const ZOOKEEPER_PALETTE: Readonly<Record<string, string>> = {
   R: '#F97316', // Vivid orange carrot/fish in feeding bucket
   r: '#FB923C', // Bright orange carrot highlight
   L: '#22C55E', // Fresh green carrot leafy stem
+};
+
+export const ZOOKEEPER_DISGUISE_PALETTES: Readonly<
+  Record<ZookeeperDisguise, Readonly<Record<string, string>>>
+> = {
+  classic: ZOOKEEPER_PALETTE,
+  explorer: {
+    ...ZOOKEEPER_PALETTE,
+    H: '#C2A87A',
+    h: '#DBC49A',
+    s: '#9B8052',
+    G: '#5A4A2E',
+    g: '#6F5D3A',
+    V: '#6B6A3A',
+    v: '#7F7E47',
+    f: '#3F3E20',
+    C: '#E3D5B7',
+    c: '#CFC09F',
+  },
+  visitor: {
+    ...ZOOKEEPER_PALETTE,
+    H: '#4E6782',
+    h: '#6A839E',
+    s: '#384B60',
+    G: '#2D3C4E',
+    g: '#3C4F66',
+    Y: '#CBD5E1',
+    y: '#94A3B8',
+    V: '#3B6EA5',
+    v: '#4E82BA',
+    f: '#21456B',
+    C: '#E2E8F0',
+    c: '#CBD5E1',
+    P: '#475569',
+    p: '#334155',
+    M: '#7C8BA1',
+    m: '#C8D3E1',
+  },
+  polar: {
+    ...ZOOKEEPER_PALETTE,
+    H: '#9BB5C9',
+    h: '#C7DCEB',
+    s: '#728EA3',
+    G: '#38586F',
+    g: '#4D718A',
+    Y: '#E0F2FE',
+    y: '#BAE6FD',
+    V: '#4A6FA5',
+    v: '#6489BF',
+    f: '#29456E',
+    C: '#E8F1F8',
+    c: '#CFE0EC',
+    P: '#5D7285',
+    p: '#435566',
+    B: '#475569',
+    b: '#1E293B',
+  },
+  shadow: {
+    ...ZOOKEEPER_PALETTE,
+    H: '#4B4E54',
+    h: '#686C74',
+    s: '#32353A',
+    G: '#1F2937',
+    g: '#374151',
+    Y: '#9CA3AF',
+    y: '#6B7280',
+    V: '#374151',
+    v: '#4B5563',
+    f: '#111827',
+    C: '#9CA3AF',
+    c: '#7B828E',
+    P: '#272A30',
+    p: '#181A1F',
+    B: '#1F2937',
+    b: '#0F172A',
+    M: '#64748B',
+    m: '#94A3B8',
+    u: '#475569',
+    R: '#B45309',
+    r: '#D97706',
+    L: '#4D7C0F',
+  },
 };
 
 // ---------------------------------------------------------------------------
@@ -2371,6 +2457,8 @@ function stampMatrixRuns(
   }
 }
 
+const STAMP_OVERSAMPLE = 4;
+
 function getOrCreateCachedStamp(
   cacheKey: string,
   width: number,
@@ -2382,7 +2470,7 @@ function getOrCreateCachedStamp(
   if (STAMP_SURFACE_CACHE.has(cacheKey)) {
     return STAMP_SURFACE_CACHE.get(cacheKey) ?? null;
   }
-  const surface = create1xSurface(width, height);
+  const surface = create1xSurface(width * STAMP_OVERSAMPLE, height * STAMP_OVERSAMPLE);
   if (!surface) {
     STAMP_SURFACE_CACHE.set(cacheKey, null);
     return null;
@@ -2396,7 +2484,7 @@ function getOrCreateCachedStamp(
     return null;
   }
   sctx.imageSmoothingEnabled = false;
-  stampMatrixRuns(sctx, rows, palette, 0, 0, 1, facing);
+  stampMatrixRuns(sctx, rows, palette, 0, 0, STAMP_OVERSAMPLE, facing);
 
   if (STAMP_SURFACE_CACHE.size >= MAX_STAMP_CACHE_ENTRIES) {
     const oldestKey = STAMP_SURFACE_CACHE.keys().next().value;
@@ -2468,10 +2556,13 @@ export function drawZookeeperSprite(
     typeof opts === 'number' ? 0 : (opts?.walkFrame ?? 0);
   const walkFrame: 0 | 1 | 2 | 3 =
     rawWalkFrame === 1 || rawWalkFrame === 3 ? rawWalkFrame : 0;
+  const disguise: ZookeeperDisguise =
+    typeof opts === 'number' ? 'classic' : (opts?.disguise ?? 'classic');
 
+  const palette = ZOOKEEPER_DISGUISE_PALETTES[disguise] ?? ZOOKEEPER_PALETTE;
   const baseRows = ZOOKEEPER_POSE_ROWS[pose] ?? ZOOKEEPER_POSE_ROWS.bucket;
   const rows = applyCharacterWalkFrame(baseRows, walkFrame);
-  const cacheKey = `zookeeper:${pose}:${facing}:wf${walkFrame}`;
+  const cacheKey = `zookeeper:${disguise}:${pose}:${facing}:wf${walkFrame}`;
 
   renderSpriteAnchored(
     ctx,
@@ -2481,7 +2572,7 @@ export function drawZookeeperSprite(
     ZOO_SPRITE_CENTER_COL,
     ZOO_SPRITE_FOOT_ROW,
     rows,
-    ZOOKEEPER_PALETTE,
+    palette,
     x,
     y,
     pixelScale,
@@ -2499,9 +2590,11 @@ export function drawZookeeperPortrait(
   y: number,
   pixelScale: number = 3,
   pose: ZookeeperPose = 'bucket',
+  disguise: ZookeeperDisguise = 'classic',
 ): void {
   const scale = Math.max(1, Math.round(pixelScale));
   const rows = ZOOKEEPER_POSE_ROWS[pose] ?? ZOOKEEPER_POSE_ROWS.bucket;
+  const palette = ZOOKEEPER_DISGUISE_PALETTES[disguise] ?? ZOOKEEPER_PALETTE;
   const destX = Math.round(x);
   const destY = Math.round(y);
 
@@ -2509,11 +2602,11 @@ export function drawZookeeperPortrait(
 
   if (typeof ctx.drawImage === 'function') {
     const stamp = getOrCreateCachedStamp(
-      `zookeeper:${pose}:1`,
+      `zookeeper:${disguise}:${pose}:1`,
       ZOO_SPRITE_WIDTH,
       ZOO_SPRITE_HEIGHT,
       rows,
-      ZOOKEEPER_PALETTE,
+      palette,
       1,
     );
     if (stamp) {
@@ -2528,19 +2621,19 @@ export function drawZookeeperPortrait(
     }
   }
 
-  stampMatrixRuns(ctx, rows, ZOOKEEPER_PALETTE, destX, destY, scale, 1);
+  stampMatrixRuns(ctx, rows, palette, destX, destY, scale, 1);
 }
 
 /**
  * Renders a framed, integer-scaled Zookeeper upper-body portrait directly into
  * a square `size x size` 2D context (e.g. `60x60` HUD Wanted badge), framing
- * the wide-brim tan safari hat with green hatband, forest-green utility vest
- * over khaki shirt, and silver feeding bucket with orange carrot.
+ * the wide-brim hat, utility vest/disguise, and feeding bucket.
  */
 export function renderZookeeperPortraitBadge(
   ctx: CanvasRenderingContext2D,
   size: number = 60,
   pose: ZookeeperPose = 'bucket',
+  disguise: ZookeeperDisguise = 'classic',
 ): void {
   const boxSize = Math.max(24, Math.round(size));
   ctx.save();
@@ -2548,17 +2641,24 @@ export function renderZookeeperPortraitBadge(
   if (typeof ctx.clearRect === 'function') {
     ctx.clearRect(0, 0, boxSize, boxSize);
   }
-  ctx.fillStyle = '#EEF5EC';
+  ctx.fillStyle =
+    disguise === 'polar'
+      ? '#E6F0F8'
+      : disguise === 'visitor'
+        ? '#E7EEF6'
+        : disguise === 'shadow'
+          ? '#E4E5E7'
+          : disguise === 'explorer'
+            ? '#EFEADF'
+            : '#EEF5EC';
   ctx.fillRect(0, 0, boxSize, boxSize);
 
-  // Integer pixel scale keeps every pixel edge razor-sharp (size=60 -> scale=3 -> 60px wide)
   const pixelScale = Math.max(2, Math.floor(boxSize / 19));
-  // Frame rows 1..20 cleanly: safari hat dome (row 1) through silver bucket base (row 19)
   const spriteW = ZOO_SPRITE_WIDTH * pixelScale;
   const offsetX = Math.round((boxSize - spriteW) * 0.5);
   const offsetY = Math.round(boxSize * 0.04 - 1 * pixelScale);
 
-  drawZookeeperPortrait(ctx, offsetX, offsetY, pixelScale, pose);
+  drawZookeeperPortrait(ctx, offsetX, offsetY, pixelScale, pose, disguise);
   ctx.restore();
 }
 
@@ -2569,6 +2669,7 @@ export function renderZookeeperPortraitBadge(
 export function renderZookeeperPortraitCanvas(
   size: number = 60,
   pose: ZookeeperPose = 'bucket',
+  disguise: ZookeeperDisguise = 'classic',
 ): HTMLCanvasElement | null {
   if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
     return null;
@@ -2579,7 +2680,7 @@ export function renderZookeeperPortraitCanvas(
   canvas.height = boxSize;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
-  renderZookeeperPortraitBadge(ctx, boxSize, pose);
+  renderZookeeperPortraitBadge(ctx, boxSize, pose, disguise);
   return canvas;
 }
 

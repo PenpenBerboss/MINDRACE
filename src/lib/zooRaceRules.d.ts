@@ -30,6 +30,7 @@ export interface ZooRaceState {
   systemSearchQueue?: string[];
   systemSearchIndex?: number;
   systemNextSearchTime?: number;
+  roundStartMs?: number;
 }
 
 export interface ConfettiParticle {
@@ -47,13 +48,14 @@ export interface ConfettiParticle {
 export const RAW_HEAD_START_MS: number;
 export const FAIR_FIGHT_HEAD_START_MS: number;
 export const RACE_HEAD_START_MS: number;
+export const SYSTEM_MIN_THINK_MS: number;
 
 export function resolvePlayViewportTier(vw: number, vh: number): PlayViewportTier;
 export function resolvePlayViewportLayout(
   vw: number,
   vh: number,
 ): PlayViewportLayout;
-export function resolveZooCanvasRenderScale(clientWidth: number): 2 | 3;
+export function resolveZooCanvasRenderScale(clientWidth: number): 3 | 4;
 
 export function getHeadStartDelayMs(mode: HeadStartMode): number;
 export function formatStopwatchSeconds(elapsedMs: number): string;

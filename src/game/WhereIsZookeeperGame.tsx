@@ -2,7 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import {
   ANIMAL_GUIDE,
   TACTICAL_TOOLS,
+  getDailyChallengeConfig,
   getLeagueForTrophies,
+  getToolEffectStats,
   isToolUnlocked,
   type CampaignStage,
   type PlayerAdventureProgress,
@@ -14,10 +16,13 @@ import {
   createDecision,
 } from '../lib/decideClient';
 import {
+  playHintSound,
   playMissSound,
   playRadarSound,
   playSpyglassSound,
   playSystemWinSound,
+  playTensionPulseSound,
+  playTurnBellSound,
   playWhistleSound,
   playWinSound,
 } from '../lib/soundFx';
@@ -72,20 +77,26 @@ interface CameraViewport {
   zoom: number;
 }
 
+export type ZooGameMode = 'campaign' | 'ranked' | 'daily' | 'zen' | 'duo';
+
 export interface CampaignStageResultSummary {
   won: boolean;
   earnedStars: 0 | 1 | 2 | 3;
   newlyUnlockedAnimals: ZooAnimalKind[];
   newlyUnlockedTool: TacticalToolId | null;
+  coinsEarned?: number;
+  chestEarned?: boolean;
 }
 
 export interface WhereIsZookeeperGameProps extends GameStageProps {
-  mode: 'campaign' | 'ranked';
+  mode: ZooGameMode;
   campaignStage?: CampaignStage | null;
   hasNextCampaignStage?: boolean;
   rankedDifficulty?: ZooDifficulty;
   progress: PlayerAdventureProgress;
   onToggleSound: () => void;
+  onToolUsed?: () => void;
+  onOpenChest?: () => void;
   onCampaignStageComplete?: (
     stage: CampaignStage,
     won: boolean,
@@ -96,7 +107,13 @@ export interface WhereIsZookeeperGameProps extends GameStageProps {
     won: boolean,
     elapsedMs: number | null,
     misses: number,
-  ) => { trophyDelta: number };
+  ) => { trophyDelta: number; coinsEarned: number; chestEarned: boolean };
+  onDailyRoundComplete?: (
+    won: boolean,
+    elapsedMs: number | null,
+    misses: number,
+  ) => { coinsEarned: number; isNewDailyRecord: boolean };
+  onZenFindComplete?: () => { coinsEarned: number };
   onExitToHub: () => void;
   onAdvanceNextStage?: () => void;
 }
@@ -122,6 +139,21 @@ const HABITAT_LABELS: Record<ZooHabitatId, string> = {
   jungle: 'Jungle',
   polar: 'Polaire',
   lagoon: 'Lagon',
+};
+
+const CITY_ZOOM_OPTIONS: ReadonlyArray<{ id: ZoomFocus; label: string }> = [
+  { id: 'all', label: 'Tout' },
+  { id: 'savanna', label: 'Marché' },
+  { id: 'jungle', label: 'Centre' },
+  { id: 'polar', label: 'Affaires' },
+  { id: 'lagoon', label: 'Métropole' },
+];
+
+const CITY_DISTRICT_LABELS: Record<ZooHabitatId, string> = {
+  savanna: 'Marché',
+  jungle: 'Centre',
+  polar: 'Affaires',
+  lagoon: 'Métropole',
 };
 
 function clampCameraViewport(
@@ -180,22 +212,58 @@ export function WhereIsZookeeperGame({
   rankedDifficulty = 'medium',
   progress,
   onToggleSound,
+  onToolUsed,
+  onOpenChest,
   onCampaignStageComplete,
   onRankedRoundComplete,
+  onDailyRoundComplete,
+  onZenFindComplete,
   onExitToHub,
   onAdvanceNextStage,
 }: WhereIsZookeeperGameProps) {
+  const dailyConfig = mode === 'daily' ? getDailyChallengeConfig() : null;
+  const isNoSystemMode = mode === 'zen' || mode === 'duo';
+
   const initialDifficulty: ZooDifficulty =
-    mode === 'campaign' && campaignStage ? campaignStage.difficulty : rankedDifficulty;
+    mode === 'campaign' && campaignStage
+      ? campaignStage.difficulty
+      : mode === 'daily' && dailyConfig
+        ? dailyConfig.difficulty
+        : mode === 'zen'
+          ? 'easy'
+          : rankedDifficulty;
   const [difficulty, setDifficulty] = useState<ZooDifficulty>(initialDifficulty);
+
+  const initialDisguise =
+    mode === 'campaign' && campaignStage
+      ? campaignStage.disguise
+      : mode === 'daily' && dailyConfig
+        ? dailyConfig.disguise
+        : 'classic';
+  const initialSpeedMult =
+    mode === 'campaign' && campaignStage
+      ? campaignStage.zookeeperSpeedMultiplier
+      : mode === 'daily' && dailyConfig
+        ? dailyConfig.speedMultiplier
+        : mode === 'zen'
+          ? 0.72
+          : 1;
+  const initialSeed =
+    mode === 'daily' && dailyConfig ? dailyConfig.seed : getInitialSeed();
+
+  const initialWorldTheme =
+    mode === 'campaign' && campaignStage ? campaignStage.worldTheme : 'zoo';
 
   const [scene, setScene] = useState<ZooScene>(() =>
     generateZooScene({
       width: DEFAULT_ZOO_WIDTH,
       height: DEFAULT_ZOO_HEIGHT,
+      worldTheme: initialWorldTheme,
       difficulty: initialDifficulty,
-      seed: getInitialSeed(),
+      seed: initialSeed,
       zookeeperPose: 'bucket',
+      zookeeperDisguise: initialDisguise,
+      zookeeperSpeedMultiplier: initialSpeedMult,
     }),
   );
 
@@ -217,6 +285,20 @@ export function WhereIsZookeeperGame({
   const [isWhistleFrozen, setIsWhistleFrozen] = useState(false);
   const [stageSummary, setStageSummary] = useState<CampaignStageResultSummary | null>(null);
   const [rankedTrophyDelta, setRankedTrophyDelta] = useState<number | null>(null);
+  const [lastCoinsEarned, setLastCoinsEarned] = useState<number | null>(null);
+  const [lastChestEarned, setLastChestEarned] = useState(false);
+  const [isDailyRecord, setIsDailyRecord] = useState(false);
+  const [tensionHigh, setTensionHigh] = useState(false);
+  const [hintReady, setHintReady] = useState(mode === 'zen');
+  const lastTensionPulseRef = useRef<number>(0);
+
+  // 2-Player (Pass & Play) state
+  const [duoActivePlayer, setDuoActivePlayer] = useState<1 | 2>(1);
+  const [duoScores, setDuoScores] = useState<[number, number]>([0, 0]);
+  const [duoRound1TimeMs, setDuoRound1TimeMs] = useState<number | null>(null);
+  const [duoRoundWinner, setDuoRoundWinner] = useState<1 | 2 | 'tie' | null>(null);
+  const [duoHandoffOpen, setDuoHandoffOpen] = useState(false);
+  const [duoMatchWinner, setDuoMatchWinner] = useState<1 | 2 | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const portraitCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -351,8 +433,13 @@ export function WhereIsZookeeperGame({
     if (!ctx) return;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.imageSmoothingEnabled = false;
-    renderZookeeperPortrait(ctx, portraitSizePx, 'bucket');
-  }, [scene.seed, portraitSizePx]);
+    renderZookeeperPortrait(
+      ctx,
+      portraitSizePx,
+      'bucket',
+      scene.zookeeperDisguise ?? 'classic',
+    );
+  }, [scene.seed, scene.zookeeperDisguise, portraitSizePx]);
 
   const drawMainCanvas = useCallback(() => {
     const canvas = canvasRef.current;
@@ -379,8 +466,8 @@ export function WhereIsZookeeperGame({
       0,
       0,
       totalScale,
-      -currentCam.viewX * totalScale,
-      -currentCam.viewY * totalScale,
+      Math.round(-currentCam.viewX * totalScale),
+      Math.round(-currentCam.viewY * totalScale),
     );
     ctx.imageSmoothingEnabled = false;
 
@@ -534,22 +621,83 @@ export function WhereIsZookeeperGame({
         return;
       }
 
+      // Zen / Family mode
+      if (mode === 'zen') {
+        if (onZenFindComplete) {
+          const { coinsEarned } = onZenFindComplete();
+          setLastCoinsEarned(coinsEarned);
+        }
+        return;
+      }
+
+      // Daily Challenge mode
+      if (mode === 'daily') {
+        if (onDailyRoundComplete) {
+          const { coinsEarned, isNewDailyRecord } = onDailyRoundComplete(
+            won,
+            elapsedMs,
+            nextRaceState.missedSectors.length,
+          );
+          setLastCoinsEarned(coinsEarned);
+          setIsDailyRecord(isNewDailyRecord);
+        }
+        return;
+      }
+
+      // 2-Player Pass-and-Play mode
+      if (mode === 'duo') {
+        const myTime = elapsedMs ?? 99999;
+        if (duoActivePlayer === 1) {
+          setDuoRound1TimeMs(myTime);
+          setDuoHandoffOpen(true);
+          playTurnBellSound(soundEnabledRef.current);
+          return;
+        }
+        // Player 2 finished this round: compare times!
+        const p1Time = duoRound1TimeMs ?? 99999;
+        const p2Time = myTime;
+        let roundWin: 1 | 2 | 'tie' = 'tie';
+        const nextScores: [number, number] = [duoScores[0], duoScores[1]];
+        if (p1Time + 150 < p2Time) {
+          roundWin = 1;
+          nextScores[0] += 1;
+        } else if (p2Time + 150 < p1Time) {
+          roundWin = 2;
+          nextScores[1] += 1;
+        }
+        setDuoScores(nextScores);
+        setDuoRoundWinner(roundWin);
+        if (nextScores[0] >= 2) {
+          setDuoMatchWinner(1);
+        } else if (nextScores[1] >= 2) {
+          setDuoMatchWinner(2);
+        }
+        return;
+      }
+
       // Ranked mode
       if (mode === 'ranked' && onRankedRoundComplete) {
-        const { trophyDelta } = onRankedRoundComplete(
+        const { trophyDelta, coinsEarned, chestEarned } = onRankedRoundComplete(
           won,
           elapsedMs,
           nextRaceState.missedSectors.length,
         );
         setRankedTrophyDelta(trophyDelta);
+        setLastCoinsEarned(coinsEarned);
+        setLastChestEarned(chestEarned);
       }
       triggerRoundAutoContinue();
     },
     [
       campaignStage,
+      duoActivePlayer,
+      duoRound1TimeMs,
+      duoScores,
       mode,
       onCampaignStageComplete,
+      onDailyRoundComplete,
       onRankedRoundComplete,
+      onZenFindComplete,
       triggerRoundAutoContinue,
     ],
   );
@@ -565,43 +713,63 @@ export function WhereIsZookeeperGame({
     const tick = () => {
       const now = performance.now();
       if (!roundResolvedRef.current) {
-        const curScene = sceneRef.current;
-        const animTime = getCurrentAnimTimeSec();
-        const zkAnimTime = getZookeeperAnimTimeSec();
-        const silentPos = resolveZookeeperPositionAtTime(curScene, zkAnimTime);
-        const liveSector = pointToSector(silentPos.x, silentPos.y, curScene.width, curScene.height);
+        const elapsedMs = Math.max(0, now - roundStartRef.current);
 
-        const searchResult = stepSystemSearch(
-          raceStateRef.current,
-          now,
-          liveSector,
-          difficultyRef.current,
-          paceMultiplierRef.current,
-        );
-        raceStateRef.current = searchResult.state;
+        // Unlock playful hint after 8 seconds (always ready in Zen mode)
+        if (mode === 'zen' || elapsedMs >= 8000) {
+          setHintReady((prev) => (prev ? prev : true));
+        }
 
-        if (searchResult.event === 'system_win') {
-          setRaceState(searchResult.state);
-          resolvedAnimTimeRef.current = animTime;
-          resolvedZkAnimTimeRef.current = zkAnimTime;
-          roundResolvedRef.current = true;
-          if (timerSpanRef.current && searchResult.state.systemElapsedMs) {
-            const elapsedSec = Math.max(0.1, searchResult.state.systemElapsedMs / 1000);
-            timerSpanRef.current.textContent = `${elapsedSec.toFixed(1)}s`;
-          }
-          cameraRef.current = HABITAT_ZOOM_TARGETS.all;
-          setZoomFocus('all');
-          setCamera(HABITAT_ZOOM_TARGETS.all);
-          startOutcomeAnimationLoop(1200);
-          finalizeRoundOutcomeRef.current(
-            searchResult.state,
-            false,
-            searchResult.state.systemElapsedMs ?? null,
+        if (!isNoSystemMode) {
+          const curScene = sceneRef.current;
+          const animTime = getCurrentAnimTimeSec();
+          const zkAnimTime = getZookeeperAnimTimeSec();
+          const silentPos = resolveZookeeperPositionAtTime(curScene, zkAnimTime);
+          const liveSector = pointToSector(silentPos.x, silentPos.y, curScene.width, curScene.height);
+
+          const searchResult = stepSystemSearch(
+            raceStateRef.current,
+            now,
+            liveSector,
+            difficultyRef.current,
+            paceMultiplierRef.current,
           );
+          raceStateRef.current = searchResult.state;
+
+          // Subtle clutch-tension halo when System search advances late (>= 7s)
+          const queueLen = searchResult.state.systemSearchQueue?.length ?? 16;
+          const idx = searchResult.state.systemSearchIndex ?? 0;
+          const isLate = elapsedMs >= 7500 || idx >= Math.max(3, Math.floor(queueLen * 0.45));
+          setTensionHigh((prev) => (prev === isLate ? prev : isLate));
+          if (isLate && now - lastTensionPulseRef.current > 1700) {
+            lastTensionPulseRef.current = now;
+            playTensionPulseSound(soundEnabledRef.current);
+          }
+
+          if (searchResult.event === 'system_win') {
+            setTensionHigh(false);
+            setRaceState(searchResult.state);
+            resolvedAnimTimeRef.current = animTime;
+            resolvedZkAnimTimeRef.current = zkAnimTime;
+            roundResolvedRef.current = true;
+            if (timerSpanRef.current && searchResult.state.systemElapsedMs) {
+              const elapsedSec = Math.max(0.1, searchResult.state.systemElapsedMs / 1000);
+              timerSpanRef.current.textContent = `${elapsedSec.toFixed(1)}s`;
+            }
+            cameraRef.current = HABITAT_ZOOM_TARGETS.all;
+            setZoomFocus('all');
+            setCamera(HABITAT_ZOOM_TARGETS.all);
+            startOutcomeAnimationLoop(1200);
+            finalizeRoundOutcomeRef.current(
+              searchResult.state,
+              false,
+              searchResult.state.systemElapsedMs ?? null,
+            );
+          }
         }
 
         if (timerSpanRef.current) {
-          const elapsedSec = Math.max(0, (now - roundStartRef.current) / 1000);
+          const elapsedSec = Math.max(0, elapsedMs / 1000);
           const formatted = `${elapsedSec.toFixed(1)}s`;
           if (formatted !== lastText) {
             lastText = formatted;
@@ -613,7 +781,7 @@ export function WhereIsZookeeperGame({
 
     const intervalId = window.setInterval(tick, 100);
     return () => window.clearInterval(intervalId);
-  }, [getCurrentAnimTimeSec, getZookeeperAnimTimeSec, startOutcomeAnimationLoop]);
+  }, [getCurrentAnimTimeSec, getZookeeperAnimTimeSec, isNoSystemMode, mode, startOutcomeAnimationLoop]);
 
   const runGeminiScan = useCallback(
     async (targetScene: ZooScene) => {
@@ -737,6 +905,10 @@ export function WhereIsZookeeperGame({
         error: null,
       });
 
+      if (isNoSystemMode) {
+        return;
+      }
+
       raceTimeoutRef.current = window.setTimeout(() => {
         raceTimeoutRef.current = null;
         if (!roundResolvedRef.current) {
@@ -744,7 +916,7 @@ export function WhereIsZookeeperGame({
         }
       }, RACE_HEAD_START_MS);
     },
-    [runGeminiScan],
+    [isNoSystemMode, runGeminiScan],
   );
 
   useEffect(() => {
@@ -828,40 +1000,74 @@ export function WhereIsZookeeperGame({
         raceTimeoutRef.current = null;
       }
 
-      const nextSeed = ((Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0) || 1;
+      const nextSeed =
+        mode === 'daily' && dailyConfig
+          ? dailyConfig.seed
+          : ((Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0) || 1;
+      const nextDisguise =
+        mode === 'campaign' && campaignStage
+          ? campaignStage.disguise
+          : mode === 'daily' && dailyConfig
+            ? dailyConfig.disguise
+            : 'classic';
+      const nextSpeedMult =
+        mode === 'campaign' && campaignStage
+          ? campaignStage.zookeeperSpeedMultiplier
+          : mode === 'daily' && dailyConfig
+            ? dailyConfig.speedMultiplier
+            : mode === 'zen'
+              ? 0.72
+              : 1;
+      const nextWorldTheme =
+        mode === 'campaign' && campaignStage ? campaignStage.worldTheme : 'zoo';
       const nextScene = generateZooScene({
         width: DEFAULT_ZOO_WIDTH,
         height: DEFAULT_ZOO_HEIGHT,
+        worldTheme: nextWorldTheme,
         difficulty: nextDifficulty,
         seed: nextSeed,
         avoidSector: prevSector,
         zookeeperPose: 'bucket',
+        zookeeperDisguise: nextDisguise,
+        zookeeperSpeedMultiplier: nextSpeedMult,
       });
 
       roundResolvedRef.current = false;
       resolvedAnimTimeRef.current = null;
       resolvedZkAnimTimeRef.current = null;
-      roundStartRef.current = performance.now();
-      window.__ZOO_ROUND_START_MS__ = roundStartRef.current;
-      if (timerSpanRef.current) {
-        timerSpanRef.current.textContent = '0.0s';
-      }
-
       lastResponseRef.current = null;
       const baseRaceState = fullResetSeries
         ? createInitialRaceState(nextScene.trueSector, { autostart: true })
         : startRaceRound(raceStateRef.current, nextScene.trueSector);
+
+      roundStartRef.current = baseRaceState.roundStartMs ?? performance.now();
+      window.__ZOO_ROUND_START_MS__ = roundStartRef.current;
+      if (timerSpanRef.current) {
+        timerSpanRef.current.textContent = '0.0s';
+      }
 
       if (fullResetSeries) {
         stageMissesRef.current = 0;
         stageBestWinMsRef.current = null;
         setStageSummary(null);
         setRoundNumber(1);
+        setDuoScores([0, 0]);
+        setDuoMatchWinner(null);
+        setDuoActivePlayer(1);
+        setDuoRound1TimeMs(null);
+        setDuoRoundWinner(null);
+        setDuoHandoffOpen(false);
       } else {
         setRoundNumber((r) => r + 1);
       }
 
       setRankedTrophyDelta(null);
+      setLastCoinsEarned(null);
+      setLastChestEarned(false);
+      setIsDailyRecord(false);
+      setTensionHigh(false);
+      setHintReady(mode === 'zen');
+      lastTensionPulseRef.current = 0;
       setUsedTools({ radar: false, whistle: false, spyglass: false });
       setToolFeedback(null);
 
@@ -882,6 +1088,8 @@ export function WhereIsZookeeperGame({
       scheduleHeadStartScan(nextScene);
     },
     [
+      campaignStage,
+      mode,
       scheduleHeadStartScan,
       startPlayAnimationLoop,
       stopCelebrationLoop,
@@ -921,8 +1129,11 @@ export function WhereIsZookeeperGame({
       const zkAnimTime = getZookeeperAnimTimeSec();
       const liveZk = resolveZookeeperPositionAtTime(curScene, zkAnimTime);
       const liveSector = pointToSector(liveZk.x, liveZk.y, curScene.width, curScene.height);
+      const toolLevel = progress.toolLevels[toolId] ?? 1;
+      const stats = getToolEffectStats(toolId, toolLevel);
 
       setUsedTools((prev) => ({ ...prev, [toolId]: true }));
+      onToolUsed?.();
 
       if (toolId === 'radar') {
         playRadarSound(soundEnabledRef.current);
@@ -930,7 +1141,7 @@ export function WhereIsZookeeperGame({
           (sec) => sec !== liveSector && !raceStateRef.current.missedSectors.includes(sec),
         );
         const shuffled = [...candidates].sort(() => Math.random() - 0.5);
-        const eliminated = shuffled.slice(0, 4);
+        const eliminated = shuffled.slice(0, stats.radarEliminateCount);
         const nextMissed = [...raceStateRef.current.missedSectors, ...eliminated];
         const nextRace = {
           ...raceStateRef.current,
@@ -940,7 +1151,7 @@ export function WhereIsZookeeperGame({
         setRaceState(nextRace);
         setToolFeedback(
           eliminated.length > 0
-            ? `Radar : ${eliminated.length} cases vides éliminées`
+            ? `Radar Niv.${toolLevel} : ${eliminated.length} cases vides éliminées`
             : 'Radar : aucun secteur supplémentaire à éliminer',
         );
         return;
@@ -949,12 +1160,13 @@ export function WhereIsZookeeperGame({
       if (toolId === 'whistle') {
         playWhistleSound(soundEnabledRef.current);
         const now = performance.now();
-        const freezeMs = 2500;
+        const freezeMs = stats.whistleFreezeMs;
         zkFrozenAtSecRef.current = zkAnimTime;
         zkFreezeUntilMsRef.current = now + freezeMs;
         zkCumulativeFrozenSecRef.current += freezeMs / 1000;
         setIsWhistleFrozen(true);
-        setToolFeedback('Sifflet : le gardien est figé pendant 2,5 secondes');
+        const secStr = (freezeMs / 1000).toFixed(1).replace('.', ',');
+        setToolFeedback(`Sifflet Niv.${toolLevel} : gardien figé pendant ${secStr}s`);
         if (zkFreezeTimerRef.current !== null) {
           window.clearTimeout(zkFreezeTimerRef.current);
         }
@@ -968,12 +1180,64 @@ export function WhereIsZookeeperGame({
       if (toolId === 'spyglass') {
         playSpyglassSound(soundEnabledRef.current);
         const targetHabitat = sectorToHabitat(liveSector);
+        const labelMap = curScene.worldTheme === 'city' ? CITY_DISTRICT_LABELS : HABITAT_LABELS;
         handleSelectZoomFocus(targetHabitat);
-        setToolFeedback(`Longue-vue : gardien repéré vers ${HABITAT_LABELS[targetHabitat]}`);
+        if (toolLevel >= 4) {
+          setToolFeedback(
+            `Longue-vue Niv.${toolLevel} : vers ${labelMap[targetHabitat]} (ligne ${liveSector[0]})`,
+          );
+        } else if (toolLevel >= 2) {
+          setToolFeedback(
+            `Longue-vue Niv.${toolLevel} : vers ${labelMap[targetHabitat]} (colonne ${liveSector[1]})`,
+          );
+        } else {
+          setToolFeedback(`Longue-vue : gardien repéré vers ${labelMap[targetHabitat]}`);
+        }
       }
     },
-    [getZookeeperAnimTimeSec, handleSelectZoomFocus, progress, usedTools],
+    [getZookeeperAnimTimeSec, handleSelectZoomFocus, onToolUsed, progress, usedTools],
   );
+
+  const handlePlayfulHint = useCallback(() => {
+    if (roundResolvedRef.current || !hintReady) return;
+    playHintSound(soundEnabledRef.current);
+    const curScene = sceneRef.current;
+    const liveZk = resolveZookeeperPositionAtTime(curScene, getZookeeperAnimTimeSec());
+    const liveSector = pointToSector(liveZk.x, liveZk.y, curScene.width, curScene.height);
+    const habitat = sectorToHabitat(liveSector);
+    const funLines: Record<ZooHabitatId, string> =
+      curScene.worldTheme === 'city'
+        ? {
+            savanna: 'Indice : il marche du côté du Quartier Marché !',
+            jungle: 'Indice : il traverse l’Avenue Centrale !',
+            polar: 'Indice : il se fond dans le Quartier d’Affaires !',
+            lagoon: 'Indice : il longe les tours de la Métropole !',
+          }
+        : {
+            savanna: 'Indice : il se promène du côté de la Savane dorée !',
+            jungle: 'Indice : il file entre les feuillages de la Jungle !',
+            polar: 'Indice : il passe près de la Banquise polaire !',
+            lagoon: 'Indice : il longe les bassins du Lagon tropical !',
+          };
+    setToolFeedback(funLines[habitat]);
+  }, [getZookeeperAnimTimeSec, hintReady]);
+
+  const handleDuoContinueToNextTurn = useCallback(() => {
+    setDuoHandoffOpen(false);
+    setDuoActivePlayer(2);
+    startNewRound(difficultyRef.current, sceneRef.current.trueSector, false);
+  }, [startNewRound]);
+
+  const handleDuoNextRound = useCallback(() => {
+    setDuoRoundWinner(null);
+    setDuoRound1TimeMs(null);
+    setDuoActivePlayer(1);
+    startNewRound(difficultyRef.current, sceneRef.current.trueSector, false);
+  }, [startNewRound]);
+
+  const handleDuoRematch = useCallback(() => {
+    startNewRound(difficultyRef.current, sceneRef.current.trueSector, true);
+  }, [startNewRound]);
 
   const submitHumanSectorGuess = useCallback(
     (guessedSector: SectorId) => {
@@ -1313,33 +1577,52 @@ export function WhereIsZookeeperGame({
   }, [handleNewZoo]);
 
   const currentLeague = getLeagueForTrophies(progress.trophies);
+  const toolbarTitle =
+    mode === 'campaign' && campaignStage
+      ? campaignStage.title
+      : mode === 'daily'
+        ? 'Défi du jour'
+        : mode === 'zen'
+          ? 'Mode Zen / Famille'
+          : mode === 'duo'
+            ? `2 Joueurs · Tour de Joueur ${duoActivePlayer}`
+            : 'Duel contre le Système';
+
+  const isCityScene = scene.worldTheme === 'city';
+  const activeZoomOptions = isCityScene ? CITY_ZOOM_OPTIONS : HABITAT_ZOOM_OPTIONS;
+
   const toolbarSubtitle =
     mode === 'campaign' && campaignStage
-      ? `Étape ${campaignStage.number} · ${campaignStage.title}${
+      ? `Étape ${campaignStage.number} · ${campaignStage.worldTheme === 'city' ? 'La Ville' : 'Le Zoo'} · ${campaignStage.disguiseLabel}${
           campaignStage.winsNeeded > 1
             ? ` · Manche ${roundNumber} (sur ${campaignStage.winsNeeded * 2 - 1})`
             : ''
         }`
-      : `Duel classé · ${currentLeague.name} · ${progress.trophies} trophées`;
+      : mode === 'daily' && dailyConfig
+        ? `Carte unique du jour · ${dailyConfig.disguiseLabel} · +${dailyConfig.rewardCoins} FCFA`
+        : mode === 'zen'
+          ? 'Observation détendue · Sans adversaire ni chrono limite'
+          : mode === 'duo'
+            ? `Meilleur des 3 manches · Passez l’appareil après chaque recherche`
+            : `Duel classé · ${currentLeague.name} · ${progress.trophies} trophées`;
 
   return (
     <div className="game-stage-root" data-game="zookeeper">
       <div className="game-toolbar">
         <div className="game-toolbar-left">
-          <canvas
-            ref={portraitCanvasRef}
-            className="zookeeper-portrait"
-            width={portraitSizePx}
-            height={portraitSizePx}
-            aria-label="Portrait pixel du gardien du zoo"
-            data-testid="zookeeper-portrait-canvas"
-          />
+          <div className="zookeeper-portrait-wrap">
+            <canvas
+              ref={portraitCanvasRef}
+              className="zookeeper-portrait"
+              width={portraitSizePx}
+              height={portraitSizePx}
+              aria-label="Portrait pixel du gardien du zoo à retrouver"
+              data-testid="zookeeper-portrait-canvas"
+            />
+            <span className="portrait-target-label">À trouver</span>
+          </div>
           <div>
-            <h2 className="game-toolbar-title">
-              {mode === 'campaign' && campaignStage
-                ? campaignStage.title
-                : 'Duel contre le Système'}
-            </h2>
+            <h2 className="game-toolbar-title">{toolbarTitle}</h2>
             <p className="meta-inline tabular-nums">{toolbarSubtitle}</p>
           </div>
         </div>
@@ -1356,13 +1639,30 @@ export function WhereIsZookeeperGame({
             </span>
           </span>
           <span aria-hidden="true">·</span>
-          <span data-testid="race-scoreboard">
-            Vous <span className="game-stat-strong">{raceState.playerScore}</span> –{' '}
-            <span className="game-stat-strong">{raceState.systemScore}</span> Système
-            {mode === 'campaign' && campaignStage && campaignStage.winsNeeded > 1
-              ? ` (objectif ${campaignStage.winsNeeded})`
-              : ''}
-          </span>
+          {mode === 'duo' ? (
+            <span data-testid="race-scoreboard">
+              J1 <span className="game-stat-strong">{duoScores[0]}</span> –{' '}
+              <span className="game-stat-strong">{duoScores[1]}</span> J2
+            </span>
+          ) : mode === 'zen' ? (
+            <span data-testid="race-scoreboard">
+              <span className="game-stat-strong">{progress.coins}</span> FCFA
+            </span>
+          ) : mode === 'daily' ? (
+            <span data-testid="race-scoreboard">
+              {progress.dailyChallengeBestMs !== null
+                ? `Record ${(progress.dailyChallengeBestMs / 1000).toFixed(1)}s`
+                : 'Premier essai'}
+            </span>
+          ) : (
+            <span data-testid="race-scoreboard">
+              Vous <span className="game-stat-strong">{raceState.playerScore}</span> –{' '}
+              <span className="game-stat-strong">{raceState.systemScore}</span> Système
+              {mode === 'campaign' && campaignStage && campaignStage.winsNeeded > 1
+                ? ` (objectif ${campaignStage.winsNeeded})`
+                : ''}
+            </span>
+          )}
           <button
             type="button"
             className="btn-sound-toggle"
@@ -1377,10 +1677,31 @@ export function WhereIsZookeeperGame({
         </div>
       </div>
 
+      {raceState.winner === null && !toolFeedback && !raceState.lastMissSector && (
+        <p className="game-objective-line" role="note" data-testid="game-objective-line">
+          <span className="material-symbols-outlined" aria-hidden="true">
+            {mode === 'zen' ? 'spa' : mode === 'duo' ? 'groups' : 'target'}
+          </span>
+          <span>
+            {mode === 'zen' ? (
+              <>Prenez votre temps et touchez la case où marche le gardien.</>
+            ) : mode === 'duo' ? (
+              <>
+                <strong>Joueur {duoActivePlayer}</strong> : trouvez le gardien le plus vite possible !
+              </>
+            ) : (
+              <>
+                Touchez la case (<strong>A1–D4</strong>) où marche le gardien avant le Système.
+              </>
+            )}
+          </span>
+        </p>
+      )}
+
       <div
         className={`game-canvas-frame${camera.zoom > 1 ? ' is-zoomed' : ''}${
           isDraggingCanvas ? ' is-dragging' : ''
-        }`}
+        }${tensionHigh && raceState.winner === null && !isNoSystemMode ? ' is-tension-high' : ''}`}
       >
         <canvas
           ref={canvasRef}
@@ -1415,6 +1736,76 @@ export function WhereIsZookeeperGame({
           </button>
         )}
 
+        {/* 2-Player Handoff Overlay */}
+        {mode === 'duo' && duoHandoffOpen && (
+          <div className="zoo-outcome-overlay">
+            <div className="zoo-outcome-card tabular-nums" role="status" aria-live="polite">
+              <span className="zoo-outcome-icon-badge is-player" aria-hidden="true">
+                <span className="material-symbols-outlined">groups</span>
+              </span>
+              <div className="zoo-outcome-title">Bravo Joueur 1 !</div>
+              <p className="zoo-outcome-detail">
+                Temps réalisé : {((duoRound1TimeMs ?? 0) / 1000).toFixed(2)}s
+              </p>
+              <p className="meta-inline">Passez l’écran au Joueur 2 puis lancez son tour.</p>
+              <div className="summary-actions-row">
+                <button
+                  type="button"
+                  className="btn-primary zoo-outcome-cta"
+                  onClick={handleDuoContinueToNextTurn}
+                  data-testid="duo-start-p2-btn"
+                >
+                  <span>C’est au Joueur 2</span>
+                  <span className="material-symbols-outlined" aria-hidden="true">
+                    arrow_forward
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 2-Player Round / Match Result */}
+        {mode === 'duo' && duoRoundWinner !== null && !duoHandoffOpen && (
+          <div className="zoo-outcome-overlay">
+            <div className="zoo-outcome-card tabular-nums" role="status" aria-live="polite">
+              <span className="zoo-outcome-icon-badge is-player" aria-hidden="true">
+                <span className="material-symbols-outlined">emoji_events</span>
+              </span>
+              <div className="zoo-outcome-title">
+                {duoMatchWinner
+                  ? `Victoire du Joueur ${duoMatchWinner} !`
+                  : duoRoundWinner === 'tie'
+                    ? 'Égalité parfaite !'
+                    : `Manche pour le Joueur ${duoRoundWinner} !`}
+              </div>
+              <p className="zoo-outcome-detail">
+                J1 : {((duoRound1TimeMs ?? 0) / 1000).toFixed(2)}s · J2 :{' '}
+                {((raceState.playerTimeMs ?? 0) / 1000).toFixed(2)}s
+              </p>
+              <p className="meta-inline">
+                Score du duel : <strong>J1 {duoScores[0]} – {duoScores[1]} J2</strong>
+              </p>
+              <div className="summary-actions-row">
+                <button
+                  type="button"
+                  className="btn-primary zoo-outcome-cta"
+                  onClick={duoMatchWinner ? handleDuoRematch : handleDuoNextRound}
+                >
+                  <span>{duoMatchWinner ? 'Revanche' : 'Manche suivante'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn-tonal zoo-outcome-secondary"
+                  onClick={onExitToHub}
+                >
+                  <span>Accueil</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {raceState.winner !== null && stageSummary && mode === 'campaign' && (
           <div className="zoo-outcome-overlay">
             <div
@@ -1447,8 +1838,18 @@ export function WhereIsZookeeperGame({
                   : `Score ${raceState.playerScore} – ${raceState.systemScore} · Réessayez pour débloquer la suite`}
               </p>
 
-              {(stageSummary.newlyUnlockedAnimals.length > 0 || stageSummary.newlyUnlockedTool) && (
+              {(stageSummary.coinsEarned || stageSummary.chestEarned || stageSummary.newlyUnlockedAnimals.length > 0 || stageSummary.newlyUnlockedTool) && (
                 <div className="summary-unlocks">
+                  {stageSummary.coinsEarned ? (
+                    <span className="summary-unlock-line">
+                      +{stageSummary.coinsEarned} FCFA
+                    </span>
+                  ) : null}
+                  {stageSummary.chestEarned && (
+                    <span className="summary-unlock-line">
+                      Coffre de récompense débloqué !
+                    </span>
+                  )}
                   {stageSummary.newlyUnlockedAnimals.map((animalKind) => {
                     const info = ANIMAL_GUIDE.find((a) => a.kind === animalKind);
                     return (
@@ -1467,7 +1868,18 @@ export function WhereIsZookeeperGame({
               )}
 
               <div className="summary-actions-row">
-                {stageSummary.won && hasNextCampaignStage && onAdvanceNextStage ? (
+                {stageSummary.chestEarned && onOpenChest ? (
+                  <button
+                    type="button"
+                    className="btn-primary zoo-outcome-cta"
+                    onClick={onOpenChest}
+                  >
+                    <span className="material-symbols-outlined" aria-hidden="true">
+                      redeem
+                    </span>
+                    <span>Ouvrir le coffre</span>
+                  </button>
+                ) : stageSummary.won && hasNextCampaignStage && onAdvanceNextStage ? (
                   <button
                     type="button"
                     className="btn-primary zoo-outcome-cta"
@@ -1506,7 +1918,7 @@ export function WhereIsZookeeperGame({
           </div>
         )}
 
-        {raceState.winner !== null && !stageSummary && (
+        {raceState.winner !== null && !stageSummary && mode !== 'duo' && (
           <div className="zoo-outcome-overlay">
             <div
               className="zoo-outcome-card tabular-nums"
@@ -1522,22 +1934,43 @@ export function WhereIsZookeeperGame({
                 aria-hidden="true"
               >
                 <span className="material-symbols-outlined">
-                  {raceState.winner === 'player' ? 'emoji_events' : 'bolt'}
+                  {mode === 'zen'
+                    ? 'spa'
+                    : raceState.winner === 'player'
+                      ? 'emoji_events'
+                      : 'bolt'}
                 </span>
               </span>
 
               <div className="zoo-outcome-title">
-                {formatOutcomeTitle(raceState)}
+                {mode === 'zen'
+                  ? 'Bien vu !'
+                  : mode === 'daily' && isDailyRecord && raceState.winner === 'player'
+                    ? 'Nouveau record du jour !'
+                    : formatOutcomeTitle(raceState)}
               </div>
 
               <p className="zoo-outcome-detail">
-                {formatOutcomeDetail(raceState)}
+                {mode === 'zen'
+                  ? `Gardien repéré en ${((raceState.playerTimeMs ?? 0) / 1000).toFixed(1)}s`
+                  : formatOutcomeDetail(raceState)}
               </p>
 
               {mode === 'ranked' && rankedTrophyDelta !== null && (
                 <p className={`ranked-delta-line ${rankedTrophyDelta >= 0 ? 'is-pos' : 'is-neg'}`}>
                   {rankedTrophyDelta >= 0 ? `+${rankedTrophyDelta}` : rankedTrophyDelta} trophées
                 </p>
+              )}
+
+              {(lastCoinsEarned !== null || lastChestEarned) && (
+                <div className="summary-unlocks">
+                  {lastCoinsEarned !== null && (
+                    <span className="summary-unlock-line">+{lastCoinsEarned} FCFA</span>
+                  )}
+                  {lastChestEarned && (
+                    <span className="summary-unlock-line">Coffre de victoire prêt !</span>
+                  )}
+                </div>
               )}
 
               {autoNextCountdown !== null && (
@@ -1549,23 +1982,44 @@ export function WhereIsZookeeperGame({
               )}
 
               <div className="summary-actions-row">
-                <button
-                  type="button"
-                  className="btn-primary zoo-outcome-cta"
-                  onClick={handleNewZoo}
-                  data-testid="new-zoo-btn"
-                >
-                  <span className="material-symbols-outlined" aria-hidden="true">
-                    skip_next
-                  </span>
-                  <span>{mode === 'campaign' ? 'Manche suivante' : 'Duel suivant'}</span>
-                </button>
+                {lastChestEarned && onOpenChest ? (
+                  <button
+                    type="button"
+                    className="btn-primary zoo-outcome-cta"
+                    onClick={onOpenChest}
+                  >
+                    <span className="material-symbols-outlined" aria-hidden="true">
+                      redeem
+                    </span>
+                    <span>Ouvrir le coffre</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn-primary zoo-outcome-cta"
+                    onClick={handleNewZoo}
+                    data-testid="new-zoo-btn"
+                  >
+                    <span className="material-symbols-outlined" aria-hidden="true">
+                      skip_next
+                    </span>
+                    <span>
+                      {mode === 'campaign'
+                        ? 'Manche suivante'
+                        : mode === 'zen'
+                          ? 'Rejouer en Zen'
+                          : mode === 'daily'
+                            ? 'Retenter le défi'
+                            : 'Duel suivant'}
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn-tonal zoo-outcome-secondary"
                   onClick={onExitToHub}
                 >
-                  <span>Quitter</span>
+                  <span>Accueil</span>
                 </button>
               </div>
             </div>
@@ -1573,14 +2027,16 @@ export function WhereIsZookeeperGame({
         )}
       </div>
 
-      {/* Tactical Tools & Status Feedback */}
+      {/* Tactical Tools & Playful Hint Feedback */}
       <div className="game-tactical-bar" aria-label="Outils d'éclaireur">
         <span className="game-zoom-label">Outils</span>
         <div className="tactical-tools-group">
           {TACTICAL_TOOLS.map((tool) => {
             const unlocked = isToolUnlocked(progress, tool.id);
             const used = usedTools[tool.id];
-            const disabled = !unlocked || used || raceState.winner !== null;
+            const level = progress.toolLevels[tool.id] ?? 1;
+            const stats = getToolEffectStats(tool.id, level);
+            const disabled = !unlocked || used || raceState.winner !== null || duoHandoffOpen;
             return (
               <button
                 key={tool.id}
@@ -1590,16 +2046,41 @@ export function WhereIsZookeeperGame({
                 }${tool.id === 'whistle' && isWhistleFrozen ? ' is-active-fx' : ''}`}
                 disabled={disabled}
                 onClick={() => handleUseTool(tool.id)}
-                title={unlocked ? tool.description : `Débloqué à l’étape ${tool.unlockStageNumber}`}
+                title={
+                  unlocked
+                    ? `${stats.summary} (Niv. ${level})`
+                    : `Débloqué à l’étape ${tool.unlockStageNumber}`
+                }
                 data-testid={`tool-${tool.id}`}
               >
                 <span className="material-symbols-outlined" aria-hidden="true">
                   {unlocked ? tool.icon : 'lock'}
                 </span>
-                <span>{tool.name}</span>
+                <span>
+                  {tool.name}
+                  {unlocked && level > 1 ? ` ${level}` : ''}
+                </span>
               </button>
             );
           })}
+
+          <button
+            type="button"
+            className={`btn-tactical-tool is-hint${hintReady ? '' : ' is-locked'}`}
+            disabled={!hintReady || raceState.winner !== null || duoHandoffOpen}
+            onClick={handlePlayfulHint}
+            title={
+              hintReady
+                ? 'Obtenir un indice amusant sur la zone du gardien'
+                : 'Indice disponible après 8 secondes de recherche'
+            }
+            data-testid="hint-btn"
+          >
+            <span className="material-symbols-outlined" aria-hidden="true">
+              lightbulb
+            </span>
+            <span>Indice</span>
+          </button>
         </div>
         {(toolFeedback || (raceState.lastMissSector && raceState.winner === null)) && (
           <p className="game-inline-feedback" role="status" aria-live="polite">
@@ -1608,10 +2089,14 @@ export function WhereIsZookeeperGame({
         )}
       </div>
 
-      <div className="game-zoom-bar" role="group" aria-label="Zoom par habitat">
+      <div
+        className="game-zoom-bar"
+        role="group"
+        aria-label={isCityScene ? 'Zoom par quartier' : 'Zoom par habitat'}
+      >
         <span className="game-zoom-label">Zoom</span>
         <div className="m3-tonal-group game-zoom-group">
-          {HABITAT_ZOOM_OPTIONS.map((opt) => {
+          {activeZoomOptions.map((opt) => {
             const active =
               zoomFocus === opt.id &&
               (opt.id === 'all' ? camera.zoom <= 1.05 : camera.zoom > 1.05);
@@ -1687,7 +2172,7 @@ export function WhereIsZookeeperGame({
           </div>
         ) : (
           <p className="meta-inline">
-            Le gardien patrouille sans arrêt à travers toute la carte.
+            Il traverse tous les secteurs au même rythme que la foule.
           </p>
         )}
 

@@ -1,6 +1,7 @@
 export const RAW_HEAD_START_MS = 0;
 export const FAIR_FIGHT_HEAD_START_MS = 1500;
 export const RACE_HEAD_START_MS = 1900;
+export const SYSTEM_MIN_THINK_MS = 5000;
 
 export const ALL_SECTORS = [
   'A1', 'A2', 'A3', 'A4',
@@ -73,7 +74,7 @@ export function resolvePlayViewportLayout(vw, vh) {
 }
 
 export function resolveZooCanvasRenderScale(clientWidth) {
-  return Number(clientWidth) > 960 ? 3 : 2;
+  return Number(clientWidth) > 960 ? 4 : 3;
 }
 
 const CONFETTI_COLORS = [
@@ -144,6 +145,7 @@ export function createInitialRaceState(actualSector, options = {}) {
     systemSearchQueue: shuffleArray(ALL_SECTORS),
     systemSearchIndex: 0,
     systemNextSearchTime: now + 1200,
+    roundStartMs: now,
     missedSectors: [],
     lastMissSector: null,
   };
@@ -161,6 +163,7 @@ export function startRaceRound(prevState, nextActualSector) {
     systemSearchQueue: shuffleArray(ALL_SECTORS),
     systemSearchIndex: 0,
     systemNextSearchTime: now + 1200,
+    roundStartMs: now,
     missedSectors: [],
     lastMissSector: null,
   };
@@ -236,13 +239,19 @@ export function stepSystemSearch(
   const inspectedSector = queue[idx];
   const nextIndex = idx + 1;
 
+  // Hard safety guard: the System MUST spend at least 5 seconds searching/thinking
+  // before it is allowed to claim victory, even if it hits the right sector earlier.
+  const roundStart = Number.isFinite(state.roundStartMs)
+    ? state.roundStartMs
+    : ((typeof window !== 'undefined' && window.__ZOO_ROUND_START_MS__) || now);
+  const elapsedMs = Math.max(0, Math.round(now - roundStart));
+  const canClaimWin = elapsedMs >= SYSTEM_MIN_THINK_MS;
+
   // Does the zookeeper currently occupy this inspected sector (via silent pointer or initial)?
   const isTargetHere = inspectedSector === liveSector || inspectedSector === state.actualSector;
   const spotRate = difficulty === 'hard' ? 0.95 : difficulty === 'easy' ? 0.75 : 0.88;
 
-  if (isTargetHere && Math.random() < spotRate) {
-    const roundStart = (typeof window !== 'undefined' && window.__ZOO_ROUND_START_MS__) || (now - 1000);
-    const elapsed = Math.max(100, Math.round(now - roundStart));
+  if (canClaimWin && isTargetHere && Math.random() < spotRate) {
     return {
       event: 'system_win',
       state: {
@@ -250,7 +259,7 @@ export function stepSystemSearch(
         phase: 'gameover',
         winner: 'system',
         systemScore: state.systemScore + 1,
-        systemElapsedMs: elapsed,
+        systemElapsedMs: Math.max(SYSTEM_MIN_THINK_MS, elapsedMs),
         systemSearchIndex: nextIndex,
         systemNextSearchTime: nextSearchTime,
         actualSector: liveSector || state.actualSector,

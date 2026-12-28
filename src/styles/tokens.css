@@ -82,6 +82,12 @@
   --md-sys-color-status-red-solid: #DC2626;
   --md-sys-color-on-status-red-solid: #FFFFFF;
 
+  /* Volumetric Fog-of-War Cloud Tokens */
+  --fog-cloud-bright: #FFFFFF;
+  --fog-cloud-mid: #F0F3F6;
+  --fog-cloud-edge: #E2E8F0;
+  --fog-cloud-shadow: #B9C4D0;
+
   /* 6. Typography Family & Spatial Grid Tokens */
   --md-ref-typeface-fun: 'Pixelify Sans', 'Google Sans Flex', system-ui, sans-serif;
   --md-ref-typeface-brand: 'Google Sans Flex', 'Google Sans', system-ui, sans-serif;
@@ -160,6 +166,12 @@ html[data-theme='dark'] {
   --md-sys-color-on-status-green-solid: #052E16;
   --md-sys-color-status-red-solid: #EF4444;
   --md-sys-color-on-status-red-solid: #FFFFFF;
+
+  /* Volumetric Fog-of-War Cloud Tokens (Dark Mode Soft Moonlit Clouds) */
+  --fog-cloud-bright: #EAEFF4;
+  --fog-cloud-mid: #CFD7E0;
+  --fog-cloud-edge: #9BA8B7;
+  --fog-cloud-shadow: #5D6A79;
 }
 
 ::selection {
