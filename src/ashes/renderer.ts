@@ -235,7 +235,8 @@ function drawGothicCastle(ctx: CanvasRenderingContext2D, vw: number, vh: number,
   ctx.fillStyle = '#1d1526';
   ctx.strokeStyle = INK;
   ctx.lineWidth = 1.8;
-  for (let i = -1; i < 6; i++) {
+  const count = Math.ceil(vw / 190) + 3;
+  for (let i = -1; i < count; i++) {
     const x = i * 190 - ((camX * 0.14) % 190) + 40;
     const h = 155 + (Math.abs(i * 31) % 65);
     ctx.beginPath();
@@ -383,10 +384,11 @@ export function renderAshesFrame(
   state: RenderContextState,
   vw: number,
   vh: number,
-  renderScale = 2,
+  renderScaleX = 2,
+  renderScaleY = renderScaleX,
 ) {
   ctx.save();
-  ctx.setTransform(renderScale, 0, 0, renderScale, 0, 0);
+  ctx.setTransform(renderScaleX, 0, 0, renderScaleY, 0, 0);
   ctx.imageSmoothingEnabled = true;
 
   drawStorybookBackdrop(ctx, state.level.world, vw, vh, state.cameraX, state.time);
@@ -482,18 +484,25 @@ export function renderAshesFrame(
   ctx.fillStyle = vig;
   ctx.fillRect(0, 0, vw, vh);
 
+  // Deep floor wash below level bounds during camera shake
+  if (state.level.height - state.cameraY < vh + 24) {
+    ctx.fillStyle = state.level.world === 'depths_of_ash' ? '#3a1019' : '#1b1121';
+    ctx.fillRect(-16, state.level.height - state.cameraY - 4, vw + 32, vh + 64);
+  }
+
   // Cinematic Boss Intro Letterbox & Title Banner!
   if (state.boss?.introActive) {
+    const barH = Math.min(42, Math.max(28, vh * 0.12));
     ctx.fillStyle = 'rgba(12, 8, 16, 0.9)';
-    ctx.fillRect(0, 0, vw, 42);
-    ctx.fillRect(0, vh - 42, vw, 42);
+    ctx.fillRect(0, 0, vw, barH);
+    ctx.fillRect(0, vh - barH, vw, barH);
     ctx.textAlign = 'center';
-    ctx.font = '700 20px "Pixelify Sans", sans-serif';
+    ctx.font = '700 18px "Pixelify Sans", sans-serif';
     ctx.fillStyle = '#f4c84d';
-    ctx.fillText(state.boss.name, vw / 2, vh - 22);
-    ctx.font = '600 11px "Inter", sans-serif';
+    ctx.fillText(state.boss.name, vw / 2, vh - barH * 0.5);
+    ctx.font = '600 10.5px "Inter", sans-serif';
     ctx.fillStyle = '#f5eedc';
-    ctx.fillText(state.boss.title, vw / 2, vh - 8);
+    ctx.fillText(state.boss.title, vw / 2, vh - barH * 0.18);
   }
 
   ctx.restore();

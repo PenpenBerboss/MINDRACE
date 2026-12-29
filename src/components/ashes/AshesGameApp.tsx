@@ -27,24 +27,54 @@ import type {
   SaveData,
 } from '../../ashes/types';
 
-const VIRTUAL_W = 640;
-const VIRTUAL_H = 360;
-const RENDER_SCALE = 2;
-
 function formatTime(sec: number): string {
   const m = Math.floor(sec / 60);
   const s = Math.floor(sec % 60);
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
+function computeVirtualViewport(cssW: number, cssH: number, isPortraitStage: boolean): { vw: number; vh: number } {
+  const safeW = Math.max(240, cssW);
+  const safeH = Math.max(200, cssH);
+  const aspect = safeW / safeH;
+
+  if (isPortraitStage) {
+    // Crisp, readable side-scrolling field width on vertical phones — zero clipping!
+    const vw = safeW < 420 ? 430 : 480;
+    return { vw, vh: Math.round(vw / aspect) };
+  }
+
+  if (aspect < 1.0) {
+    // Portrait menu background preview
+    const vw = 440;
+    return { vw, vh: Math.round(vw / aspect) };
+  }
+
+  // Panoramic view on landscape phone, tablet & desktop
+  const vh = safeH <= 460 ? 340 : 360;
+  const vw = Math.max(460, Math.round(vh * aspect));
+  return { vw, vh: Math.round(vw / aspect) };
+}
+
 export function AshesGameApp() {
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<AshesGameEngine | null>(null);
   const screenRef = useRef<GameScreen>('title');
   const saveRef = useRef<SaveData>(loadSave());
+  const viewportRef = useRef<{ vw: number; vh: number; cssW: number; cssH: number; dpr: number }>({
+    vw: 640,
+    vh: 360,
+    cssW: 640,
+    cssH: 360,
+    dpr: 2,
+  });
 
   const [save, setSave] = useState<SaveData>(() => saveRef.current);
   const [screen, setScreen] = useState<GameScreen>('title');
+  const [isPortrait, setIsPortrait] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerHeight > window.innerWidth * 1.02 : false,
+  );
   const [activeLevel, setActiveLevel] = useState<LevelDef>(LEVELS[0]);
   const [snapshot, setSnapshot] = useState<GameSnapshot | null>(null);
   const [activeDialogue, setActiveDialogue] = useState<DialogueDef | null>(null);
@@ -66,6 +96,7 @@ export function AshesGameApp() {
     fragmentWon: boolean;
   } | null>(null);
   const [showTouchPad, setShowTouchPad] = useState(true);
+  const [musicUnlocked, setMusicUnlocked] = useState(false);
 
   const inputRef = useRef<InputState>({
     left: false,
@@ -82,6 +113,9 @@ export function AshesGameApp() {
     interactPressed: false,
   });
 
+  const inPlayView = screen === 'playing' || screen === 'paused' || screen === 'dialogue';
+  const portraitPlayLayout = isPortrait && inPlayView;
+
   const updateSave = useCallback((updater: (prev: SaveData) => SaveData) => {
     setSave((prev) => {
       const next = evaluateAchievements(updater(prev));
@@ -94,22 +128,98 @@ export function AshesGameApp() {
 
   useEffect(() => {
     screenRef.current = screen;
+    // Keep continuous scene music softly ducked on pause/dialogue instead of cutting it off!
+    audio.setDucked(screen === 'paused' || screen === 'dialogue');
   }, [screen]);
 
   useEffect(() => {
     audio.configure(save.audioEnabled, save.musicVolume, save.sfxVolume);
   }, [save.audioEnabled, save.musicVolume, save.sfxVolume]);
 
+  // Global mobile audio unlock + continuous resume on tab return
+  useEffect(() => {
+    const unlockNow = () => {
+      audio.unlock();
+      setMusicUnlocked(true);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        audio.resumeIfNeeded();
+      }
+    };
+    window.addEventListener('pointerdown', unlockNow, { passive: true });
+    window.addEventListener('touchstart', unlockNow, { passive: true });
+    window.addEventListener('keydown', unlockNow, { passive: true });
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pointerdown', unlockNow);
+      window.removeEventListener('touchstart', unlockNow);
+      window.removeEventListener('keydown', unlockNow);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
+  // Track window orientation for portrait handheld deck vs full-bleed landscape
+  useEffect(() => {
+    const updateOrientation = () => {
+      setIsPortrait(window.innerHeight > window.innerWidth * 1.02);
+    };
+    updateOrientation();
+    window.addEventListener('resize', updateOrientation);
+    window.addEventListener('orientationchange', updateOrientation);
+    return () => {
+      window.removeEventListener('resize', updateOrientation);
+      window.removeEventListener('orientationchange', updateOrientation);
+    };
+  }, []);
+
+  // Keep canvas resolution & engine viewport perfectly matched to the real stage box
+  useEffect(() => {
+    const stageEl = stageRef.current;
+    const canvasEl = canvasRef.current;
+    if (!stageEl || !canvasEl) return;
+
+    const applySize = () => {
+      const rect = stageEl.getBoundingClientRect();
+      const cssW = Math.max(200, Math.floor(rect.width));
+      const cssH = Math.max(180, Math.floor(rect.height));
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const { vw, vh } = computeVirtualViewport(cssW, cssH, portraitPlayLayout);
+
+      const targetW = Math.max(1, Math.round(cssW * dpr));
+      const targetH = Math.max(1, Math.round(cssH * dpr));
+      if (canvasEl.width !== targetW || canvasEl.height !== targetH) {
+        canvasEl.width = targetW;
+        canvasEl.height = targetH;
+      }
+
+      viewportRef.current = { vw, vh, cssW, cssH, dpr };
+      engineRef.current?.setViewport(vw, vh);
+    };
+
+    applySize();
+    const ro = new ResizeObserver(applySize);
+    ro.observe(stageEl);
+    return () => ro.disconnect();
+  }, [portraitPlayLayout]);
+
   const startStage = useCallback((lvl: LevelDef) => {
+    audio.unlock();
+    setMusicUnlocked(true);
     audio.playUiClick();
     const eng = new AshesGameEngine(lvl, saveRef.current);
-    eng.setViewport(VIRTUAL_W, VIRTUAL_H);
+    const { vw, vh } = viewportRef.current;
+    eng.setViewport(vw, vh);
+    // Start camera nicely framed on spawn with ground flush at bottom on tall viewports
+    eng.cameraX = Math.max(0, Math.min(Math.max(0, lvl.width - vw), lvl.spawnX - vw * 0.35));
+    eng.cameraY = vh >= lvl.height ? lvl.height - vh : Math.max(0, lvl.height - vh);
     engineRef.current = eng;
     setActiveLevel(lvl);
     setVictoryMeta(null);
     setActiveEnding(null);
     setSnapshot(eng.getSnapshot());
     setScreen('playing');
+    audio.setDucked(false);
     audio.startMusic(lvl.world, Boolean(lvl.bossKind));
   }, []);
 
@@ -146,9 +256,7 @@ export function AshesGameApp() {
 
         const prevRec = prev.levelRecords[lvl.id];
         const bestTimeSec =
-          prevRec?.bestTimeSec != null
-            ? Math.min(prevRec.bestTimeSec, eng.elapsedSec)
-            : eng.elapsedSec;
+          prevRec?.bestTimeSec != null ? Math.min(prevRec.bestTimeSec, eng.elapsedSec) : eng.elapsedSec;
 
         const bosses = new Set(prev.bossesDefeated);
         if (lvl.bossKind && eng.boss?.defeated) {
@@ -202,14 +310,11 @@ export function AshesGameApp() {
     [updateSave],
   );
 
-  // Boucle de rendu principale (aperçu vivant du Monde 1 sur l'écran titre et les menus)
+  // Main live rendering loop using real stage aspect & DPR — zero stretching or cropping!
   useEffect(() => {
     const titlePreviewEngine = new AshesGameEngine(LEVELS[0], saveRef.current);
-    titlePreviewEngine.setViewport(VIRTUAL_W, VIRTUAL_H);
     titlePreviewEngine.player.x = 128;
     titlePreviewEngine.player.y = 312;
-    titlePreviewEngine.cameraX = 0;
-    titlePreviewEngine.cameraY = 98;
 
     let rafId = 0;
     let lastTs = performance.now();
@@ -222,8 +327,12 @@ export function AshesGameApp() {
       const canvas = canvasRef.current;
       const ctx = canvas?.getContext('2d');
       const currentScreen = screenRef.current;
+      const { vw, vh } = viewportRef.current;
 
-      if (ctx) {
+      if (ctx && canvas && canvas.width > 0 && canvas.height > 0) {
+        const scaleX = canvas.width / Math.max(1, vw);
+        const scaleY = canvas.height / Math.max(1, vh);
+
         if (
           currentScreen === 'title' ||
           currentScreen === 'world_map' ||
@@ -232,13 +341,13 @@ export function AshesGameApp() {
           currentScreen === 'ending'
         ) {
           titlePreviewEngine.time += dt;
-          if (titlePreviewEngine.boss) {
-            titlePreviewEngine.boss.animTimer += dt;
-            titlePreviewEngine.boss.y = titlePreviewEngine.boss.homeY + Math.sin(titlePreviewEngine.time * 2.1) * 4;
-          }
-          renderAshesFrame(ctx, titlePreviewEngine.getRenderState(), VIRTUAL_W, VIRTUAL_H, RENDER_SCALE);
+          titlePreviewEngine.setViewport(vw, vh);
+          titlePreviewEngine.cameraX = 0;
+          titlePreviewEngine.cameraY = LEVELS[0].height - vh;
+          renderAshesFrame(ctx, titlePreviewEngine.getRenderState(), vw, vh, scaleX, scaleY);
         } else if (engineRef.current) {
           const eng = engineRef.current;
+          eng.setViewport(vw, vh);
           if (currentScreen === 'playing') {
             const inp = inputRef.current;
             eng.step(dt, inp);
@@ -263,7 +372,7 @@ export function AshesGameApp() {
             }
           }
 
-          renderAshesFrame(ctx, eng.getRenderState(), VIRTUAL_W, VIRTUAL_H, RENDER_SCALE);
+          renderAshesFrame(ctx, eng.getRenderState(), vw, vh, scaleX, scaleY);
 
           hudTick += dt;
           if (hudTick >= 0.06) {
@@ -280,7 +389,7 @@ export function AshesGameApp() {
     return () => cancelAnimationFrame(rafId);
   }, [finishStage, openDialogue]);
 
-  // Raccourcis clavier
+  // Keyboard bindings (QWERTY + AZERTY)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
@@ -419,7 +528,7 @@ export function AshesGameApp() {
           : prev.bossesDefeated;
       const prevRec = eng ? prev.levelRecords[eng.level.id] : undefined;
 
-      const updated: SaveData = {
+      return {
         ...prev,
         oathAffinity: prev.oathAffinity + choice.oathDelta,
         coins: prev.coins + (choice.bonusCoins ?? 0),
@@ -435,16 +544,13 @@ export function AshesGameApp() {
                   completed: true,
                   stars: Math.max(prevRec?.stars ?? 0, 3) as 0 | 1 | 2 | 3,
                   bestTimeSec:
-                    prevRec?.bestTimeSec != null
-                      ? Math.min(prevRec.bestTimeSec, eng.elapsedSec)
-                      : eng.elapsedSec,
+                    prevRec?.bestTimeSec != null ? Math.min(prevRec.bestTimeSec, eng.elapsedSec) : eng.elapsedSec,
                   chestsOpened: Math.max(prevRec?.chestsOpened ?? 0, eng.chestsOpened),
                 },
               },
             }
           : {}),
       };
-      return updated;
     });
 
     if (choice.endingId) {
@@ -464,10 +570,63 @@ export function AshesGameApp() {
     }
   };
 
+  const toggleSound = () => {
+    audio.unlock();
+    setMusicUnlocked(true);
+    updateSave((prev) => {
+      const nextEnabled = !prev.audioEnabled;
+      if (nextEnabled) {
+        if (inPlayView) {
+          audio.startMusic(activeLevel.world, Boolean(activeLevel.bossKind));
+        } else {
+          audio.startTitleMusic();
+        }
+      }
+      return { ...prev, audioEnabled: nextEnabled };
+    });
+  };
+
+  // Track whether jump is currently triggered by the D-pad vs the right-side SAUT button
+  const dpadJumpRef = useRef(false);
+
+  // Smooth slide-able D-pad handler so left thumb glides seamlessly between Left & Right!
+  const handleDpadPointer = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
+    const relY = (e.clientY - rect.top) / Math.max(1, rect.height);
+    inputRef.current.left = relX < 0.42;
+    inputRef.current.right = relX > 0.58;
+    inputRef.current.down = relY > 0.58 && relX >= 0.3 && relX <= 0.7;
+    const wantJump = relY < 0.38 && relX >= 0.25 && relX <= 0.75;
+    if (wantJump && !dpadJumpRef.current) {
+      inputRef.current.jumpPressed = true;
+      inputRef.current.jumpHeld = true;
+    } else if (!wantJump && dpadJumpRef.current) {
+      inputRef.current.jumpHeld = false;
+    }
+    dpadJumpRef.current = wantJump;
+  };
+
+  const releaseDpad = () => {
+    inputRef.current.left = false;
+    inputRef.current.right = false;
+    inputRef.current.down = false;
+    if (dpadJumpRef.current) {
+      inputRef.current.jumpHeld = false;
+      dpadJumpRef.current = false;
+    }
+  };
+
   const bindTouchHold = (key: 'left' | 'right' | 'down' | 'jumpHeld') => ({
     onPointerDown: (e: React.PointerEvent) => {
       e.preventDefault();
-      e.currentTarget.setPointerCapture(e.pointerId);
+      audio.unlock();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore capture errors on synthetic events
+      }
       inputRef.current[key] = true;
       if (key === 'jumpHeld') inputRef.current.jumpPressed = true;
     },
@@ -485,6 +644,7 @@ export function AshesGameApp() {
   ) => ({
     onPointerDown: (e: React.PointerEvent) => {
       e.preventDefault();
+      audio.unlock();
       inputRef.current[key] = true;
     },
   });
@@ -504,22 +664,303 @@ export function AshesGameApp() {
 
   const endingData = activeEnding ? ENDINGS[activeEnding] : null;
 
+  const renderDpad = (className: string) => (
+    <div
+      className={className}
+      onPointerDown={(e) => {
+        audio.unlock();
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore
+        }
+        handleDpadPointer(e);
+      }}
+      onPointerMove={(e) => {
+        if (e.buttons === 1 || e.pointerType === 'touch') {
+          handleDpadPointer(e);
+        }
+      }}
+      onPointerUp={releaseDpad}
+      onPointerCancel={releaseDpad}
+    >
+      <div />
+      <button type="button" className="ashes-pad-btn" aria-label="Sauter" tabIndex={-1}>
+        <span className="material-symbols-outlined">keyboard_arrow_up</span>
+      </button>
+      <div />
+      <button type="button" className="ashes-pad-btn" aria-label="Gauche" tabIndex={-1}>
+        <span className="material-symbols-outlined">keyboard_arrow_left</span>
+      </button>
+      <button type="button" className="ashes-pad-btn" aria-label="Bas" tabIndex={-1}>
+        <span className="material-symbols-outlined">keyboard_arrow_down</span>
+      </button>
+      <button type="button" className="ashes-pad-btn" aria-label="Droite" tabIndex={-1}>
+        <span className="material-symbols-outlined">keyboard_arrow_right</span>
+      </button>
+    </div>
+  );
+
+  const renderActionButtons = (className: string) => (
+    <div className={className}>
+      <button type="button" className="ashes-pad-btn ashes-pad-special" aria-label="Vague d'Éther" {...tapAction('specialPressed')}>
+        ÉTHER
+      </button>
+      <button type="button" className="ashes-pad-btn ashes-pad-dash" aria-label="Dash aérien" {...tapAction('dodgePressed')}>
+        DASH
+      </button>
+      <button type="button" className="ashes-pad-btn ashes-pad-heal" aria-label="Soin (Pomme)" {...tapAction('healPressed')}>
+        SOIN
+      </button>
+      <button type="button" className="ashes-pad-btn" aria-label="Attaque lourde" {...tapAction('heavyPressed')}>
+        LOURD
+      </button>
+      <button type="button" className="ashes-pad-btn ashes-pad-attack" aria-label="Épée" {...tapAction('attackPressed')}>
+        ÉPÉE
+      </button>
+      <button type="button" className="ashes-pad-btn ashes-pad-jump" aria-label="Sauter" {...bindTouchHold('jumpHeld')}>
+        SAUT
+      </button>
+    </div>
+  );
+
   return (
     <div className="ashes-root">
-      <canvas
-        ref={canvasRef}
-        width={VIRTUAL_W * RENDER_SCALE}
-        height={VIRTUAL_H * RENDER_SCALE}
-        className="ashes-canvas"
-      />
+      {/* ================= SCÈNE PRINCIPALE ADAPTATIVE ================= */}
+      <div ref={stageRef} className={`ashes-stage ${portraitPlayLayout ? 'ashes-stage-portrait' : ''}`}>
+        <canvas ref={canvasRef} className="ashes-canvas" />
+
+        {/* ================= HUD EN JEU (sur la scène) ================= */}
+        {inPlayView && snapshot && (
+          <>
+            <div className="ashes-hud-top-left">
+              <div className="ashes-hud-hero-row">
+                <div className="ashes-portrait-badge" aria-hidden="true">
+                  <svg viewBox="0 0 40 40" width="34" height="34">
+                    <path d="M10 17 L8 6 L18 13 Z M22 13 L32 6 L30 17 Z" fill="#130e17" />
+                    <circle cx="20" cy="21" r="12" fill="#130e17" />
+                    <ellipse cx="20" cy="24" rx="9.5" ry="7.2" fill="#f5eedc" />
+                    <ellipse cx="16.5" cy="20" rx="3.4" ry="4.8" fill="#f5eedc" stroke="#130e17" strokeWidth="1.2" />
+                    <ellipse cx="23.5" cy="20" rx="3.4" ry="4.8" fill="#f5eedc" stroke="#130e17" strokeWidth="1.2" />
+                    <path d="M17.2 20 L19.2 18.8 A2.1 2.1 0 1 1 17.2 20 Z" fill="#130e17" />
+                    <path d="M24.2 20 L26.2 18.8 A2.1 2.1 0 1 1 24.2 20 Z" fill="#130e17" />
+                    <path d="M14.5 26 Q20 31.5 25.5 26 Z" fill="#130e17" />
+                  </svg>
+                </div>
+                <div className="ashes-life-card" title="Pommes de soin (H)">
+                  {snapshot.apples}
+                </div>
+                <div className="ashes-coin-dots" aria-label={`Coffres ${snapshot.chestsOpened}/${snapshot.chestsTotal}`}>
+                  {Array.from({ length: Math.max(3, snapshot.chestsTotal) }).map((_, i) => (
+                    <span
+                      key={i}
+                      className={`ashes-coin-dot ${i < snapshot.chestsOpened || (i === 0 && snapshot.runCoins > 0) ? 'is-lit' : ''}`}
+                    />
+                  ))}
+                </div>
+              </div>
+              <div className="ashes-bar-wrap">
+                <div
+                  className="ashes-bar-fill-hp"
+                  style={{ width: `${Math.max(0, Math.min(100, (snapshot.hp / Math.max(1, snapshot.maxHp)) * 100))}%` }}
+                />
+                <div className="ashes-bar-label">
+                  {snapshot.hp}/{snapshot.maxHp} PV
+                </div>
+              </div>
+              <div className="ashes-bar-wrap" style={{ height: 12 }}>
+                <div
+                  className="ashes-bar-fill-aether"
+                  style={{ width: `${Math.max(0, Math.min(100, (snapshot.aether / Math.max(1, snapshot.maxAether)) * 100))}%` }}
+                />
+                <div className="ashes-bar-label" style={{ fontSize: '0.58rem' }}>
+                  ÉTHER {snapshot.aether}
+                </div>
+              </div>
+              <div className="ashes-hud-metrics">
+                <span>{save.coins + snapshot.runCoins} Or</span>
+                <span>
+                  Coffres {snapshot.chestsOpened}/{snapshot.chestsTotal}
+                </span>
+                {!snapshot.boss && (
+                  <span>
+                    {snapshot.enemiesKilled}/{snapshot.enemiesTotal}
+                  </span>
+                )}
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center' }}>
+                {snapshot.comboHits >= 2 && (
+                  <div
+                    className="ashes-pixel-font"
+                    style={{
+                      color: '#130e17',
+                      background: '#f4c84d',
+                      border: '2px solid #130e17',
+                      borderRadius: 6,
+                      padding: '1px 6px',
+                      fontSize: '0.72rem',
+                      boxShadow: '2px 2px 0 #130e17',
+                    }}
+                  >
+                    COMBO ×{snapshot.comboHits}
+                  </div>
+                )}
+                {snapshot.inWindZone && (
+                  <div
+                    className="ashes-mono"
+                    style={{
+                      color: '#e0f2fe',
+                      background: 'rgba(14, 116, 144, 0.86)',
+                      border: '1.5px solid #130e17',
+                      borderRadius: 6,
+                      padding: '1px 6px',
+                      fontSize: '0.62rem',
+                    }}
+                  >
+                    Vent ascendant
+                  </div>
+                )}
+                {snapshot.lowGravity && (
+                  <div
+                    className="ashes-mono"
+                    style={{
+                      color: '#f3e8ff',
+                      background: 'rgba(107, 33, 168, 0.86)',
+                      border: '1.5px solid #130e17',
+                      borderRadius: 6,
+                      padding: '1px 6px',
+                      fontSize: '0.62rem',
+                    }}
+                  >
+                    Gravité légère
+                  </div>
+                )}
+              </div>
+              {snapshot.hitLabel && (
+                <div className="ashes-pixel-font" style={{ color: '#f4c84d', fontSize: '0.84rem', textShadow: '0 2px 0 #130e17' }}>
+                  {snapshot.hitLabel}
+                </div>
+              )}
+            </div>
+
+            {snapshot.boss && snapshot.boss.hp > 0 && (
+              <div className={`ashes-boss-hud ${portraitPlayLayout ? 'ashes-boss-hud-portrait' : ''}`}>
+                <div
+                  className="ashes-pixel-font"
+                  style={{ fontSize: '0.8rem', color: '#fef3c7', textShadow: '0 2px 4px #000', marginBottom: 2 }}
+                >
+                  {snapshot.boss.name} · P{snapshot.boss.phase}
+                </div>
+                <div className="ashes-boss-bar">
+                  <div
+                    className="ashes-boss-fill"
+                    style={{ width: `${Math.max(0, (snapshot.boss.hp / snapshot.boss.maxHp) * 100)}%` }}
+                  />
+                  <div className="ashes-bar-label">
+                    {snapshot.boss.hp}/{snapshot.boss.maxHp}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="ashes-hud-top-right">
+              <button
+                type="button"
+                className="ashes-icon-btn"
+                title={save.audioEnabled ? 'Couper la musique' : 'Activer la musique'}
+                onClick={toggleSound}
+              >
+                <span className="material-symbols-outlined">
+                  {save.audioEnabled && musicUnlocked ? 'music_note' : save.audioEnabled ? 'volume_up' : 'volume_off'}
+                </span>
+              </button>
+              {!portraitPlayLayout && (
+                <button
+                  type="button"
+                  className="ashes-icon-btn"
+                  title="Afficher / masquer les touches tactiles"
+                  onClick={() => setShowTouchPad((v) => !v)}
+                >
+                  <span className="material-symbols-outlined">sports_esports</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="ashes-icon-btn"
+                title="Pause"
+                onClick={() => setScreen(screen === 'paused' ? 'playing' : 'paused')}
+              >
+                <span className="material-symbols-outlined">pause</span>
+              </button>
+            </div>
+
+            {/* Bouton contextuel PNJ */}
+            {screen === 'playing' && snapshot.nearbyNpc && (
+              <div
+                style={{
+                  position: 'absolute',
+                  bottom: portraitPlayLayout ? 16 : 98,
+                  left: '50%',
+                  transform: 'translateX(-50%)',
+                  zIndex: 14,
+                }}
+              >
+                <button
+                  type="button"
+                  className="ashes-btn ashes-btn-primary"
+                  onClick={() => openDialogue(snapshot.nearbyNpc!.dialogueId)}
+                >
+                  Parler à {snapshot.nearbyNpc.name}
+                </button>
+              </div>
+            )}
+
+            {/* Commandes flottantes en Paysage Mobile / Tablette */}
+            {screen === 'playing' && !portraitPlayLayout && showTouchPad && (
+              <>
+                {renderDpad('ashes-touch-left')}
+                {renderActionButtons('ashes-touch-right')}
+              </>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* ================= DECK DE COMMANDES EN PORTRAIT MOBILE (aucun obstacle sur la scène !) ================= */}
+      {portraitPlayLayout && snapshot && (
+        <div className="ashes-deck">
+          <div className="ashes-deck-info">
+            <span className="ashes-pixel-font" style={{ color: '#f4c84d', whiteSpace: 'nowrap' }}>
+              {activeLevel.title}
+            </span>
+            <span className="ashes-mono" style={{ fontSize: '0.62rem', color: '#cbd5e1', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {activeLevel.bossKind ? 'Défends & esquive !' : 'Épée · Double saut · Dash'}
+            </span>
+          </div>
+          <div className="ashes-deck-controls">
+            {renderDpad('ashes-dpad-glide')}
+            {renderActionButtons('ashes-action-deck')}
+          </div>
+        </div>
+      )}
 
       {/* ================= ÉCRAN TITRE ================= */}
       {screen === 'title' && (
         <div className="ashes-overlay ashes-scrim">
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14, maxWidth: 560 }}>
+          <div style={{ position: 'absolute', top: 'max(12px, env(safe-area-inset-top))', right: 'max(12px, env(safe-area-inset-right))' }}>
+            <button
+              type="button"
+              className="ashes-icon-btn"
+              title={save.audioEnabled ? 'Couper la musique' : 'Activer la musique'}
+              onClick={toggleSound}
+            >
+              <span className="material-symbols-outlined">{save.audioEnabled ? 'music_note' : 'volume_off'}</span>
+            </button>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, maxWidth: 560, padding: '0 8px' }}>
             <div
               className="ashes-pixel-font"
-              style={{ color: '#f4c84d', fontSize: '0.88rem', letterSpacing: '0.18em', textTransform: 'uppercase' }}
+              style={{ color: '#f4c84d', fontSize: '0.84rem', letterSpacing: '0.16em', textTransform: 'uppercase' }}
             >
               Royaume d’Aetheria · 7 Mondes
             </div>
@@ -528,34 +969,31 @@ export function AshesGameApp() {
               style={{
                 textAlign: 'center',
                 color: '#f5eedc',
-                fontSize: '0.94rem',
-                maxWidth: 440,
+                fontSize: '0.9rem',
+                maxWidth: 420,
                 margin: 0,
-                lineHeight: 1.5,
+                lineHeight: 1.48,
               }}
             >
               Sept Gardiens protègent les fragments du Cœur d’Éternité. Éveille l’Éther de Kael, traverse les îles célestes, les forêts de murmures et les ruines du roi Aldric.
             </p>
-            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 10, marginTop: 8 }}>
-              <button className="ashes-btn ashes-btn-primary" onClick={() => startStage(highestUnlockedLevel)}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 10, marginTop: 6 }}>
+              <button type="button" className="ashes-btn ashes-btn-primary" onClick={() => startStage(highestUnlockedLevel)}>
                 {save.levelRecords['w1-1']?.completed ? 'Continuer' : 'Jouer'}
               </button>
-              <button className="ashes-btn" onClick={() => setScreen('world_map')}>
+              <button type="button" className="ashes-btn" onClick={() => { audio.playUiClick(); setScreen('world_map'); }}>
                 Carte des mondes
               </button>
-              <button className="ashes-btn" onClick={() => setScreen('character')}>
+              <button type="button" className="ashes-btn" onClick={() => { audio.playUiClick(); setScreen('character'); }}>
                 Forge &amp; Quêtes
               </button>
-              <button className="ashes-btn ashes-btn-ghost" onClick={() => setScreen('codex')}>
+              <button type="button" className="ashes-btn ashes-btn-ghost" onClick={() => { audio.playUiClick(); setScreen('codex'); }}>
                 Chronique
               </button>
             </div>
-            <div className="ashes-mono" style={{ fontSize: '0.74rem', color: '#e2e8f0', marginTop: 6, textAlign: 'center' }}>
+            <div className="ashes-mono" style={{ fontSize: '0.72rem', color: '#e2e8f0', marginTop: 4, textAlign: 'center' }}>
               Niv.{save.level} · {save.coins} Or · {save.bossesDefeated.length}/7 Fragments
               {save.unlockedEndings.length > 0 ? ` · Fins ${save.unlockedEndings.length}/3` : ''}
-            </div>
-            <div className="ashes-mono" style={{ fontSize: '0.68rem', color: '#cbd5e1', textAlign: 'center' }}>
-              Clavier : A/D ou Flèches · Espace Saut · J/K/L Combat · Shift Dash aérien · H Soin · E Parler
             </div>
           </div>
         </div>
@@ -567,14 +1005,14 @@ export function AshesGameApp() {
           <div className="ashes-panel">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 14 }}>
               <div>
-                <h2 className="ashes-pixel-font" style={{ margin: 0, fontSize: '1.5rem', color: '#fef3c7' }}>
+                <h2 className="ashes-pixel-font" style={{ margin: 0, fontSize: '1.4rem', color: '#fef3c7' }}>
                   Carte d’Aetheria
                 </h2>
-                <div className="ashes-mono" style={{ fontSize: '0.74rem', color: '#cbd5e1' }}>
+                <div className="ashes-mono" style={{ fontSize: '0.7rem', color: '#cbd5e1' }}>
                   Niv.{save.level} · {save.coins} Or · {save.bossesDefeated.length}/7 Fragments · Fins {save.unlockedEndings.length}/3
                 </div>
               </div>
-              <button className="ashes-btn ashes-btn-ghost" onClick={() => setScreen('title')}>
+              <button type="button" className="ashes-btn ashes-btn-ghost" onClick={() => setScreen('title')}>
                 Retour
               </button>
             </div>
@@ -594,10 +1032,10 @@ export function AshesGameApp() {
                         marginBottom: 8,
                       }}
                     >
-                      <div className="ashes-pixel-font" style={{ color: world.accent, fontSize: '1.02rem' }}>
+                      <div className="ashes-pixel-font" style={{ color: world.accent, fontSize: '1rem' }}>
                         Monde {world.number} — {world.title}
                       </div>
-                      <span className="ashes-mono" style={{ fontSize: '0.7rem', color: '#cbd5e1' }}>
+                      <span className="ashes-mono" style={{ fontSize: '0.68rem', color: '#cbd5e1' }}>
                         {world.tagline}
                       </span>
                     </div>
@@ -625,12 +1063,13 @@ export function AshesGameApp() {
                               </span>
                             </div>
                             <div style={{ fontSize: '0.78rem', color: '#e2e8f0' }}>{lvl.subtitle}</div>
-                            <div className="ashes-mono" style={{ fontSize: '0.68rem', color: '#94a3b8' }}>
+                            <div className="ashes-mono" style={{ fontSize: '0.66rem', color: '#94a3b8' }}>
                               {rec?.bestTimeSec ? `Record ${formatTime(rec.bestTimeSec)}` : 'Inexploré'}
                               {chestsTotal > 0 ? ` · Coffres ${rec?.chestsOpened ?? 0}/${chestsTotal}` : ''}
                               {lvl.gravityScale && lvl.gravityScale < 0.8 ? ' · Gravité légère' : ''}
                             </div>
                             <button
+                              type="button"
                               className={`ashes-btn ${lvl.bossKind && unlocked ? 'ashes-btn-primary' : ''}`}
                               disabled={!unlocked}
                               onClick={() => startStage(lvl)}
@@ -655,20 +1094,20 @@ export function AshesGameApp() {
           <div className="ashes-panel">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 12 }}>
               <div>
-                <h2 className="ashes-pixel-font" style={{ margin: 0, fontSize: '1.5rem', color: '#fef3c7' }}>
+                <h2 className="ashes-pixel-font" style={{ margin: 0, fontSize: '1.4rem', color: '#fef3c7' }}>
                   Kael — Niv.{save.level}
                 </h2>
-                <div className="ashes-mono" style={{ fontSize: '0.74rem', color: '#cbd5e1' }}>
+                <div className="ashes-mono" style={{ fontSize: '0.7rem', color: '#cbd5e1' }}>
                   PV {stats.maxHp} · Éther {stats.maxAether} · ATQ {stats.attack} · DÉF {stats.defense} · {save.coins} Or
                 </div>
               </div>
-              <button className="ashes-btn ashes-btn-ghost" onClick={() => setScreen('title')}>
+              <button type="button" className="ashes-btn ashes-btn-ghost" onClick={() => setScreen('title')}>
                 Fermer
               </button>
             </div>
 
             <div style={{ marginBottom: 12 }}>
-              <div className="ashes-mono" style={{ fontSize: '0.72rem', color: '#cbd5e1', marginBottom: 4 }}>
+              <div className="ashes-mono" style={{ fontSize: '0.68rem', color: '#cbd5e1', marginBottom: 4 }}>
                 XP {save.xp}/{xpNeeded} · Serment :{' '}
                 {save.oathAffinity >= 0
                   ? `Restaurateur (+${save.oathAffinity})`
@@ -683,6 +1122,7 @@ export function AshesGameApp() {
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
               {(['gear', 'cosmetics', 'quests', 'achievements'] as const).map((tab) => (
                 <button
+                  type="button"
                   key={tab}
                   className={`ashes-btn ${characterTab === tab ? 'ashes-btn-primary' : 'ashes-btn-ghost'}`}
                   onClick={() => setCharacterTab(tab)}
@@ -725,7 +1165,7 @@ export function AshesGameApp() {
                         </span>
                       </div>
                       <div style={{ fontSize: '0.78rem', color: '#cbd5e1' }}>{item.description}</div>
-                      <div className="ashes-mono" style={{ fontSize: '0.72rem', color: '#fde68a' }}>
+                      <div className="ashes-mono" style={{ fontSize: '0.7rem', color: '#fde68a' }}>
                         {item.attackBonus > 0 ? `+${item.attackBonus} ATQ ` : ''}
                         {item.defenseBonus > 0 ? `+${item.defenseBonus} DÉF ` : ''}
                         {item.hpBonus > 0 ? `+${item.hpBonus} PV ` : ''}
@@ -734,6 +1174,7 @@ export function AshesGameApp() {
                       </div>
                       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                         <button
+                          type="button"
                           className={`ashes-btn ${equipped ? '' : 'ashes-btn-primary'}`}
                           disabled={!owned && save.coins < item.cost}
                           onClick={() => handleEquipOrBuy(item)}
@@ -742,6 +1183,7 @@ export function AshesGameApp() {
                         </button>
                         {item.slot === 'weapon' && owned && upg < 8 && (
                           <button
+                            type="button"
                             className="ashes-btn ashes-btn-ghost"
                             disabled={save.coins < upgCost}
                             onClick={() => handleUpgradeWeapon(item.id)}
@@ -762,10 +1204,11 @@ export function AshesGameApp() {
                   <strong className="ashes-pixel-font" style={{ color: '#fde047' }}>
                     Passe du Serment — Aperçu cosmétique gratuit
                   </strong>
-                  <div style={{ fontSize: '0.82rem', color: '#cbd5e1' }}>
+                  <div style={{ fontSize: '0.8rem', color: '#cbd5e1' }}>
                     Les 7 mondes et les 3 fins sont intégralement gratuits. Les apparences cosmétiques ne modifient jamais la puissance du personnage.
                   </div>
                   <button
+                    type="button"
                     className={`ashes-btn ${save.premiumPassPreview ? '' : 'ashes-btn-primary'}`}
                     onClick={() => updateSave((prev) => ({ ...prev, premiumPassPreview: !prev.premiumPassPreview }))}
                   >
@@ -781,6 +1224,7 @@ export function AshesGameApp() {
                         <strong className="ashes-pixel-font">{skin.name}</strong>
                         <div style={{ fontSize: '0.78rem', color: '#cbd5e1' }}>{skin.description}</div>
                         <button
+                          type="button"
                           className={`ashes-btn ${equipped ? '' : 'ashes-btn-primary'}`}
                           disabled={!owned && !skin.premiumOnly && save.coins < skin.cost}
                           onClick={() => handleEquipOrBuy(skin)}
@@ -834,7 +1278,7 @@ export function AshesGameApp() {
                         </span>
                       </div>
                       <div style={{ fontSize: '0.78rem', color: '#cbd5e1' }}>{q.description}</div>
-                      <div className="ashes-mono" style={{ fontSize: '0.72rem', color: done ? '#4ade80' : '#fde047' }}>
+                      <div className="ashes-mono" style={{ fontSize: '0.7rem', color: done ? '#4ade80' : '#fde047' }}>
                         {done ? 'Accomplie' : `${progress}/${q.target}`} · {q.rewardCoins} Or · {q.rewardXp} XP
                       </div>
                     </div>
@@ -877,245 +1321,37 @@ export function AshesGameApp() {
             <p style={{ fontSize: '0.88rem', color: '#cbd5e1', lineHeight: 1.55 }}>
               Kael découvre que son père Aldric n’a peut-être jamais été victime des ténèbres… Recueille les sept fragments pour choisir entre libérer le monde, reprendre la couronne ou briser le cycle.
             </p>
-            <div className="ashes-mono" style={{ fontSize: '0.74rem', color: '#fde047', marginBottom: 14, lineHeight: 1.8 }}>
+            <div className="ashes-mono" style={{ fontSize: '0.72rem', color: '#fde047', marginBottom: 14, lineHeight: 1.8 }}>
               Reliques : {save.relics} · Secrets : {save.secretsFoundTotal}
               <br />
               Fragments : {save.bossesDefeated.length}/7 · Fins débloquées : {save.unlockedEndings.length}/3
               <br />
               Record combo : ×{save.maxComboBest}
             </div>
-            <button className="ashes-btn ashes-btn-primary" onClick={() => setScreen('title')}>
+            <button type="button" className="ashes-btn ashes-btn-primary" onClick={() => setScreen('title')}>
               Retour
             </button>
           </div>
         </div>
       )}
 
-      {/* ================= HUD EN JEU ================= */}
-      {(screen === 'playing' || screen === 'paused' || screen === 'dialogue') && snapshot && (
-        <>
-          <div className="ashes-hud-top-left">
-            <div className="ashes-hud-hero-row">
-              <div className="ashes-portrait-badge" aria-hidden="true">
-                <svg viewBox="0 0 40 40" width="38" height="38">
-                  <path d="M10 17 L8 6 L18 13 Z M22 13 L32 6 L30 17 Z" fill="#130e17" />
-                  <circle cx="20" cy="21" r="12" fill="#130e17" />
-                  <ellipse cx="20" cy="24" rx="9.5" ry="7.2" fill="#f5eedc" />
-                  <ellipse cx="16.5" cy="20" rx="3.4" ry="4.8" fill="#f5eedc" stroke="#130e17" strokeWidth="1.2" />
-                  <ellipse cx="23.5" cy="20" rx="3.4" ry="4.8" fill="#f5eedc" stroke="#130e17" strokeWidth="1.2" />
-                  <path d="M17.2 20 L19.2 18.8 A2.1 2.1 0 1 1 17.2 20 Z" fill="#130e17" />
-                  <path d="M24.2 20 L26.2 18.8 A2.1 2.1 0 1 1 24.2 20 Z" fill="#130e17" />
-                  <path d="M14.5 26 Q20 31.5 25.5 26 Z" fill="#130e17" />
-                </svg>
-              </div>
-              <div className="ashes-life-card" title="Pommes de soin (H)">
-                {snapshot.apples}
-              </div>
-              <div className="ashes-coin-dots" aria-label={`Coffres ${snapshot.chestsOpened}/${snapshot.chestsTotal}`}>
-                {Array.from({ length: Math.max(3, snapshot.chestsTotal) }).map((_, i) => (
-                  <span
-                    key={i}
-                    className={`ashes-coin-dot ${i < snapshot.chestsOpened || (i === 0 && snapshot.runCoins > 0) ? 'is-lit' : ''}`}
-                  />
-                ))}
-              </div>
-            </div>
-            <div className="ashes-bar-wrap">
-              <div
-                className="ashes-bar-fill-hp"
-                style={{ width: `${Math.max(0, Math.min(100, (snapshot.hp / Math.max(1, snapshot.maxHp)) * 100))}%` }}
-              />
-              <div className="ashes-bar-label">
-                {snapshot.hp}/{snapshot.maxHp} PV
-              </div>
-            </div>
-            <div className="ashes-bar-wrap" style={{ height: 13 }}>
-              <div
-                className="ashes-bar-fill-aether"
-                style={{ width: `${Math.max(0, Math.min(100, (snapshot.aether / Math.max(1, snapshot.maxAether)) * 100))}%` }}
-              />
-              <div className="ashes-bar-label" style={{ fontSize: '0.62rem' }}>
-                ÉTHER {snapshot.aether}
-              </div>
-            </div>
-            <div className="ashes-hud-metrics">
-              <span>{save.coins + snapshot.runCoins} Or</span>
-              <span>Coffres {snapshot.chestsOpened}/{snapshot.chestsTotal}</span>
-              {!snapshot.boss && (
-                <span>
-                  Ennemis {snapshot.enemiesKilled}/{snapshot.enemiesTotal}
-                </span>
-              )}
-            </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-              {snapshot.comboHits >= 2 && (
-                <div
-                  className="ashes-pixel-font"
-                  style={{
-                    color: '#130e17',
-                    background: '#f4c84d',
-                    border: '2px solid #130e17',
-                    borderRadius: 6,
-                    padding: '1px 7px',
-                    fontSize: '0.78rem',
-                    boxShadow: '2px 2px 0 #130e17',
-                  }}
-                >
-                  COMBO ×{snapshot.comboHits}
-                </div>
-              )}
-              {snapshot.inWindZone && (
-                <div
-                  className="ashes-mono"
-                  style={{
-                    color: '#e0f2fe',
-                    background: 'rgba(14, 116, 144, 0.8)',
-                    border: '1.5px solid #130e17',
-                    borderRadius: 6,
-                    padding: '1px 6px',
-                    fontSize: '0.66rem',
-                  }}
-                >
-                  Vent ascendant
-                </div>
-              )}
-              {snapshot.lowGravity && (
-                <div
-                  className="ashes-mono"
-                  style={{
-                    color: '#f3e8ff',
-                    background: 'rgba(107, 33, 168, 0.8)',
-                    border: '1.5px solid #130e17',
-                    borderRadius: 6,
-                    padding: '1px 6px',
-                    fontSize: '0.66rem',
-                  }}
-                >
-                  Gravité légère
-                </div>
-              )}
-            </div>
-            {snapshot.hitLabel && (
-              <div className="ashes-pixel-font" style={{ color: '#f4c84d', fontSize: '0.9rem', textShadow: '0 2px 0 #130e17' }}>
-                {snapshot.hitLabel}
-              </div>
-            )}
-          </div>
-
-          {snapshot.boss && snapshot.boss.hp > 0 && (
-            <div className="ashes-boss-hud">
-              <div
-                className="ashes-pixel-font"
-                style={{ fontSize: '0.85rem', color: '#fef3c7', textShadow: '0 2px 4px #000', marginBottom: 3 }}
-              >
-                {snapshot.boss.name} · {snapshot.boss.title} · P{snapshot.boss.phase}
-              </div>
-              <div className="ashes-boss-bar">
-                <div
-                  className="ashes-boss-fill"
-                  style={{ width: `${Math.max(0, (snapshot.boss.hp / snapshot.boss.maxHp) * 100)}%` }}
-                />
-                <div className="ashes-bar-label">
-                  {snapshot.boss.hp}/{snapshot.boss.maxHp}
-                </div>
-              </div>
-            </div>
-          )}
-
-          <div className="ashes-hud-top-right">
-            <button
-              className="ashes-icon-btn"
-              title="Activer / couper le son"
-              onClick={() => updateSave((prev) => ({ ...prev, audioEnabled: !prev.audioEnabled }))}
-            >
-              <span className="material-symbols-outlined">{save.audioEnabled ? 'volume_up' : 'volume_off'}</span>
-            </button>
-            <button
-              className="ashes-icon-btn"
-              title="Afficher / masquer les touches tactiles"
-              onClick={() => setShowTouchPad((v) => !v)}
-            >
-              <span className="material-symbols-outlined">sports_esports</span>
-            </button>
-            <button
-              className="ashes-icon-btn"
-              title="Pause"
-              onClick={() => setScreen(screen === 'paused' ? 'playing' : 'paused')}
-            >
-              <span className="material-symbols-outlined">pause</span>
-            </button>
-          </div>
-
-          {/* Bouton contextuel PNJ */}
-          {screen === 'playing' && snapshot.nearbyNpc && (
-            <div style={{ position: 'absolute', bottom: 132, left: '50%', transform: 'translateX(-50%)', zIndex: 14 }}>
-              <button className="ashes-btn ashes-btn-primary" onClick={() => openDialogue(snapshot.nearbyNpc!.dialogueId)}>
-                Parler à {snapshot.nearbyNpc.name} (E)
-              </button>
-            </div>
-          )}
-
-          {/* Contrôles tactiles */}
-          {screen === 'playing' && showTouchPad && (
-            <>
-              <div className="ashes-touch-left">
-                <div />
-                <button className="ashes-pad-btn" aria-label="Sauter" {...bindTouchHold('jumpHeld')}>
-                  <span className="material-symbols-outlined">keyboard_arrow_up</span>
-                </button>
-                <div />
-                <button className="ashes-pad-btn" aria-label="Gauche" {...bindTouchHold('left')}>
-                  <span className="material-symbols-outlined">keyboard_arrow_left</span>
-                </button>
-                <button className="ashes-pad-btn" aria-label="Bas" {...bindTouchHold('down')}>
-                  <span className="material-symbols-outlined">keyboard_arrow_down</span>
-                </button>
-                <button className="ashes-pad-btn" aria-label="Droite" {...bindTouchHold('right')}>
-                  <span className="material-symbols-outlined">keyboard_arrow_right</span>
-                </button>
-              </div>
-
-              <div className="ashes-touch-right">
-                <button className="ashes-pad-btn ashes-pad-special" aria-label="Vague d'Éther" {...tapAction('specialPressed')}>
-                  ÉTHER
-                </button>
-                <button className="ashes-pad-btn" aria-label="Dash / Esquive" {...tapAction('dodgePressed')}>
-                  DASH
-                </button>
-                <button className="ashes-pad-btn" aria-label="Soin (Pomme)" {...tapAction('healPressed')}>
-                  SOIN
-                </button>
-                <button className="ashes-pad-btn" aria-label="Attaque lourde" {...tapAction('heavyPressed')}>
-                  LOURD
-                </button>
-                <button className="ashes-pad-btn ashes-pad-attack" aria-label="Épée" {...tapAction('attackPressed')}>
-                  ÉPÉE
-                </button>
-                <button className="ashes-pad-btn ashes-pad-jump" aria-label="Sauter" {...bindTouchHold('jumpHeld')}>
-                  SAUT
-                </button>
-              </div>
-            </>
-          )}
-        </>
-      )}
-
       {/* ================= DIALOGUES & CHOIX ================= */}
       {screen === 'dialogue' && activeDialogue && (
         <div
           className="ashes-overlay"
-          style={{ justifyContent: 'flex-end', paddingBottom: 28, background: 'rgba(6, 4, 10, 0.35)' }}
+          style={{ justifyContent: 'flex-end', paddingBottom: portraitPlayLayout ? 18 : 26, background: 'rgba(6, 4, 10, 0.35)' }}
         >
           <div className="ashes-panel" style={{ maxWidth: 650 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 6 }}>
               <div>
-                <strong className="ashes-pixel-font" style={{ color: '#fde047', fontSize: '1.15rem' }}>
+                <strong className="ashes-pixel-font" style={{ color: '#fde047', fontSize: '1.1rem' }}>
                   {activeDialogue.speaker}
                 </strong>
-                <span style={{ color: '#cbd5e1', fontSize: '0.8rem', marginLeft: 8 }}>{activeDialogue.title}</span>
+                <span style={{ color: '#cbd5e1', fontSize: '0.78rem', marginLeft: 8 }}>{activeDialogue.title}</span>
               </div>
               {!activeDialogue.choices?.some((c) => c.endingId) && (
                 <button
+                  type="button"
                   className="ashes-btn ashes-btn-ghost"
                   style={{ minHeight: 34, padding: '4px 10px' }}
                   onClick={() => {
@@ -1128,13 +1364,14 @@ export function AshesGameApp() {
                 </button>
               )}
             </div>
-            <p style={{ margin: '8px 0 14px', fontSize: '0.96rem', lineHeight: 1.55, color: '#f8fafc' }}>
+            <p style={{ margin: '8px 0 12px', fontSize: '0.92rem', lineHeight: 1.5, color: '#f8fafc' }}>
               {choiceReply ?? activeDialogue.lines[dialogueIndex]}
             </p>
             {!choiceReply && dialogueIndex === activeDialogue.lines.length - 1 && activeDialogue.choices ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {activeDialogue.choices.map((ch, idx) => (
                   <button
+                    type="button"
                     key={idx}
                     className="ashes-btn ashes-btn-primary"
                     style={{ justifyContent: 'space-between', whiteSpace: 'normal', textAlign: 'left' }}
@@ -1148,7 +1385,7 @@ export function AshesGameApp() {
                 ))}
               </div>
             ) : (
-              <button className="ashes-btn ashes-btn-primary" onClick={handleDialogueAdvance}>
+              <button type="button" className="ashes-btn ashes-btn-primary" onClick={handleDialogueAdvance}>
                 {choiceReply || dialogueIndex + 1 >= activeDialogue.lines.length ? 'Continuer' : 'Suivant'}
               </button>
             )}
@@ -1167,19 +1404,21 @@ export function AshesGameApp() {
               {activeLevel.title} · {activeLevel.objective}
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <button className="ashes-btn ashes-btn-primary" onClick={() => setScreen('playing')}>
+              <button type="button" className="ashes-btn ashes-btn-primary" onClick={() => setScreen('playing')}>
                 Reprendre
               </button>
-              <button className="ashes-btn" onClick={() => startStage(activeLevel)}>
+              <button type="button" className="ashes-btn" onClick={() => startStage(activeLevel)}>
                 Recommencer le niveau
               </button>
-              <button className="ashes-btn" onClick={() => setScreen('world_map')}>
+              <button type="button" className="ashes-btn" onClick={() => setScreen('world_map')}>
                 Carte des mondes
               </button>
               <button
+                type="button"
                 className="ashes-btn ashes-btn-ghost"
                 onClick={() => {
-                  audio.stopMusic();
+                  audio.setDucked(false);
+                  audio.startTitleMusic();
                   setScreen('title');
                 }}
               >
@@ -1194,14 +1433,14 @@ export function AshesGameApp() {
       {screen === 'victory' && victoryMeta && (
         <div className="ashes-overlay ashes-scrim">
           <div className="ashes-panel ashes-panel-narrow" style={{ textAlign: 'center' }}>
-            <h2 className="ashes-pixel-font" style={{ marginTop: 0, fontSize: '1.9rem', color: '#fde047' }}>
+            <h2 className="ashes-pixel-font" style={{ marginTop: 0, fontSize: '1.8rem', color: '#fde047' }}>
               {victoryMeta.fragmentWon ? 'Fragment obtenu !' : 'Niveau réussi'}
             </h2>
-            <div style={{ fontSize: '1.6rem', color: '#facc15', letterSpacing: '0.18em', marginBottom: 10 }}>
+            <div style={{ fontSize: '1.5rem', color: '#facc15', letterSpacing: '0.18em', marginBottom: 10 }}>
               {'★'.repeat(victoryMeta.stars)}
               {'☆'.repeat(3 - victoryMeta.stars)}
             </div>
-            <div className="ashes-mono" style={{ fontSize: '0.84rem', color: '#f5eedc', lineHeight: 1.9, marginBottom: 16 }}>
+            <div className="ashes-mono" style={{ fontSize: '0.8rem', color: '#f5eedc', lineHeight: 1.85, marginBottom: 14 }}>
               Temps : {formatTime(victoryMeta.timeSec)}
               <br />
               Or gagné : +{victoryMeta.coinsEarned} Or
@@ -1216,6 +1455,7 @@ export function AshesGameApp() {
             <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 10 }}>
               {victoryMeta.nextLevelId && (
                 <button
+                  type="button"
                   className="ashes-btn ashes-btn-primary"
                   onClick={() => {
                     const nxt = LEVELS.find((l) => l.id === victoryMeta.nextLevelId);
@@ -1225,10 +1465,10 @@ export function AshesGameApp() {
                   Niveau suivant
                 </button>
               )}
-              <button className="ashes-btn" onClick={() => setScreen('character')}>
+              <button type="button" className="ashes-btn" onClick={() => setScreen('character')}>
                 Forge &amp; Quêtes
               </button>
-              <button className="ashes-btn ashes-btn-ghost" onClick={() => setScreen('world_map')}>
+              <button type="button" className="ashes-btn ashes-btn-ghost" onClick={() => setScreen('world_map')}>
                 Carte des mondes
               </button>
             </div>
@@ -1240,14 +1480,15 @@ export function AshesGameApp() {
       {screen === 'game_over' && (
         <div className="ashes-overlay ashes-scrim">
           <div className="ashes-panel ashes-panel-narrow" style={{ textAlign: 'center' }}>
-            <h2 className="ashes-pixel-font" style={{ marginTop: 0, fontSize: '1.8rem', color: '#f87171' }}>
+            <h2 className="ashes-pixel-font" style={{ marginTop: 0, fontSize: '1.75rem', color: '#f87171' }}>
               Tombé en cendres
             </h2>
-            <p style={{ color: '#cbd5e1', fontSize: '0.88rem', marginBottom: 16 }}>
+            <p style={{ color: '#cbd5e1', fontSize: '0.86rem', marginBottom: 14 }}>
               L’Éther brûle encore dans ta lame. Relève-toi et poursuis le Serment.
             </p>
             <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 10 }}>
               <button
+                type="button"
                 className="ashes-btn ashes-btn-primary"
                 onClick={() => {
                   engineRef.current?.respawnAtCheckpoint();
@@ -1256,10 +1497,10 @@ export function AshesGameApp() {
               >
                 Reprendre au point de contrôle
               </button>
-              <button className="ashes-btn" onClick={() => startStage(activeLevel)}>
+              <button type="button" className="ashes-btn" onClick={() => startStage(activeLevel)}>
                 Recommencer le niveau
               </button>
-              <button className="ashes-btn ashes-btn-ghost" onClick={() => setScreen('world_map')}>
+              <button type="button" className="ashes-btn ashes-btn-ghost" onClick={() => setScreen('world_map')}>
                 Carte des mondes
               </button>
             </div>
@@ -1270,34 +1511,32 @@ export function AshesGameApp() {
       {/* ================= ÉCRAN DE FIN (3 FINS DISTINCTES) ================= */}
       {screen === 'ending' && endingData && (
         <div className="ashes-overlay ashes-scrim">
-          <div
-            className="ashes-panel"
-            style={{ maxWidth: 580, textAlign: 'center', borderColor: endingData.color }}
-          >
+          <div className="ashes-panel" style={{ maxWidth: 580, textAlign: 'center', borderColor: endingData.color }}>
             <div
               className="ashes-mono"
-              style={{ fontSize: '0.72rem', letterSpacing: '0.16em', color: endingData.color, textTransform: 'uppercase' }}
+              style={{ fontSize: '0.7rem', letterSpacing: '0.16em', color: endingData.color, textTransform: 'uppercase' }}
             >
               Épilogue d’Aetheria · Fins débloquées {save.unlockedEndings.length}/3
             </div>
-            <h2 className="ashes-pixel-font" style={{ margin: '8px 0 4px', fontSize: '2rem', color: endingData.color }}>
+            <h2 className="ashes-pixel-font" style={{ margin: '8px 0 4px', fontSize: '1.85rem', color: endingData.color }}>
               {endingData.title}
             </h2>
-            <div className="ashes-pixel-font" style={{ fontSize: '0.95rem', color: '#f5eedc', marginBottom: 14 }}>
+            <div className="ashes-pixel-font" style={{ fontSize: '0.92rem', color: '#f5eedc', marginBottom: 12 }}>
               {endingData.subtitle}
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 18 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 16 }}>
               {endingData.epilogue.map((line, i) => (
-                <p key={i} style={{ margin: 0, fontSize: '0.92rem', lineHeight: 1.6, color: '#f1f5f9' }}>
+                <p key={i} style={{ margin: 0, fontSize: '0.9rem', lineHeight: 1.55, color: '#f1f5f9' }}>
                   {line}
                 </p>
               ))}
             </div>
-            <div className="ashes-mono" style={{ fontSize: '0.74rem', color: '#fde047', marginBottom: 16 }}>
+            <div className="ashes-mono" style={{ fontSize: '0.72rem', color: '#fde047', marginBottom: 14 }}>
               Fragments : {save.bossesDefeated.length}/7 · Secrets : {save.secretsFoundTotal} · Combo max : ×{save.maxComboBest}
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 10 }}>
               <button
+                type="button"
                 className="ashes-btn ashes-btn-primary"
                 onClick={() => {
                   const finalStage = LEVELS.find((l) => l.id === 'w7-2');
@@ -1306,13 +1545,15 @@ export function AshesGameApp() {
               >
                 Rejouer le choix final
               </button>
-              <button className="ashes-btn" onClick={() => setScreen('world_map')}>
+              <button type="button" className="ashes-btn" onClick={() => setScreen('world_map')}>
                 Carte des mondes
               </button>
               <button
+                type="button"
                 className="ashes-btn ashes-btn-ghost"
                 onClick={() => {
-                  audio.stopMusic();
+                  audio.setDucked(false);
+                  audio.startTitleMusic();
                   setScreen('title');
                 }}
               >

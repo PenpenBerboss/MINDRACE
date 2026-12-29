@@ -1366,15 +1366,28 @@ export class AshesGameEngine {
 
   private updateCamera(dt: number) {
     let targetX = this.player.x + this.player.w / 2 - this.vw * 0.42;
-    let targetY = this.player.y + this.player.h / 2 - this.vh * 0.56;
+    let targetY = this.player.y + this.player.h / 2 - this.vh * 0.58;
 
     if (this.boss && !this.boss.defeated && this.level.width <= 1150) {
-      targetX = Math.max(0, Math.min(this.level.width - this.vw, (this.player.x + this.boss.x + this.boss.w * 0.4) * 0.48 - this.vw * 0.48));
+      const midX = (this.player.x + this.boss.x + this.boss.w * 0.45) * 0.5;
+      // Keep both Kael and boss readable even on narrower portrait mobile screens
+      const bias = this.vw < 540 ? 0.62 : 0.48;
+      targetX = this.player.x * (1 - bias) + midX * bias - this.vw * 0.46;
       targetY = this.level.height - this.vh;
     }
 
-    targetX = Math.max(0, Math.min(Math.max(0, this.level.width - this.vw), targetX));
-    targetY = Math.max(0, Math.min(Math.max(0, this.level.height - this.vh), targetY));
+    if (this.vw >= this.level.width) {
+      targetX = (this.level.width - this.vw) * 0.5;
+    } else {
+      targetX = Math.max(0, Math.min(this.level.width - this.vw, targetX));
+    }
+
+    if (this.vh >= this.level.height) {
+      // Keep floor/lava flush with the bottom edge; fill upper area with sky & moon
+      targetY = this.level.height - this.vh;
+    } else {
+      targetY = Math.max(0, Math.min(this.level.height - this.vh, targetY));
+    }
 
     this.cameraX += (targetX - this.cameraX) * Math.min(1, 7.5 * dt);
     this.cameraY += (targetY - this.cameraY) * Math.min(1, 6.5 * dt);
